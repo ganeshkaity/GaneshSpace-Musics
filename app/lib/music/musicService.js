@@ -1,0 +1,1124 @@
+/**
+ * @file app/lib/music/musicService.js
+ * Centralized Music Service Layer orchestrating JioSaavn (primary) + Apple iTunes (secondary)
+ * + LRCLIB (lyrics), strict cross-provider matching, user-preferred artwork resolution,
+ * TTL caching, and graceful degradation when any provider is unavailable.
+ */
+
+import { withCache } from './cache';
+import {
+  normalizeTextForMatch,
+  resolvePreferredArtwork,
+  tokenSimilarity,
+} from './matchers';
+import { rankAndDeduplicateQueueTracks } from './queueAlgorithm';
+import {
+  checkJioSaavnAvailability,
+  getSaavnAlbumById,
+  getSaavnArtistById,
+  getSaavnHomeModules,
+  getSaavnPlaylistById,
+  getSaavnSongById,
+  getSaavnSongRecommendations,
+  searchSaavnAlbums,
+  searchSaavnArtists,
+  searchSaavnPlaylists,
+  searchSaavnSongs,
+} from './providers/jiosaavn';
+import {
+  checkItunesAvailability,
+  findVerifiedItunesMatch,
+  getItunesAlbumById,
+  getItunesArtistById,
+  getItunesSongById,
+  searchItunesAlbums,
+  searchItunesArtists,
+  searchItunesSongs,
+} from './providers/itunes';
+import { resolveLyrics } from './providers/lyrics';
+import {
+  LANGUAGE_ARTIST_QUERIES,
+  MOOD_DISCOVERY_ITEMS,
+  POPULAR_INDIAN_ARTISTS_QUERIES,
+} from '../../types/music';
+
+/**
+ * Enrich a song with verified Apple iTunes match (high-res artwork & eligible 30s preview).
+ * Never pairs mismatched artwork: strictly guarded by `findVerifiedItunesMatch`.
+ */
+export async function enrichSongWithArtworkAndPreview(song, artworkSource = 'jiosaavn', { deepEnrich = false } = {}) {
+  if (!song) return null;
+
+  // Avoid extra external lookups unless iTunes artwork was selected OR deep enrichment is requested
+  // (e.g., song details page or playback resolution).
+  const needsItunesLookup =
+    deepEnrich ||
+    artworkSource === 'itunes' ||
+    !song.image ||
+    (!song.streamUrl && !song.itunesPreviewUrl);
+
+  if (!needsItunesLookup || song.provider === 'itunes') {
+    const resolved = resolvePreferredArtwork({
+      jiosaavnImage: song.provider === 'jiosaavn' ? song.image : '',
+      itunesImage: song.provider === 'itunes' ? song.image : '',
+      preferredSource: artworkSource,
+    });
+    return {
+      ...song,
+      image: resolved.url || song.image || '',
+      artwork: {
+        ...(song.artwork || {}),
+        source: resolved.source,
+        large: resolved.url || song.image || '',
+      },
+    };
+  }
+
+  const itunesMatch = await findVerifiedItunesMatch(song).catch(() => null);
+  const resolved = resolvePreferredArtwork({
+    jiosaavnImage: song.image,
+    itunesImage: itunesMatch?.image || '',
+    preferredSource: artworkSource,
+  });
+
+  const resolvedStream = song.streamUrl || itunesMatch?.itunesPreviewUrl || '';
+  const isPreviewOnly = !song.streamUrl
+    ? Boolean(itunesMatch?.itunesPreviewUrl)
+    : Boolean(song.isPreviewOnly);
+
+  return {
+    ...song,
+    isrc: song.isrc || itunesMatch?.isrc,
+    image: resolved.url || song.image || '',
+    artwork: {
+      small: (resolved.source === 'itunes' ? itunesMatch?.artwork?.small : song.artwork?.small) || resolved.url || '',
+      medium: (resolved.source === 'itunes' ? itunesMatch?.artwork?.medium : song.artwork?.medium) || resolved.url || '',
+      large: resolved.url || song.image || '',
+      source: resolved.source,
+    },
+    itunesPreviewUrl: itunesMatch?.itunesPreviewUrl || song.itunesPreviewUrl || '',
+    itunesTrackId: itunesMatch?.itunesTrackId || song.itunesTrackId,
+    itunesTrackViewUrl: itunesMatch?.itunesTrackViewUrl || song.itunesTrackViewUrl,
+    streamUrl: resolvedStream,
+    isPreviewOnly,
+    genre: song.genre || itunesMatch?.genre || '',
+  };
+}
+
+export async function enrichSongsList(songs = [], artworkSource = 'jiosaavn', { concurrency = 6, maxEnrich = 20 } = {}) {
+  if (!Array.isArray(songs) || songs.length === 0) return [];
+  if (artworkSource !== 'itunes') {
+    // Only enrich items missing image or stream when using JioSaavn artwork to keep home fast
+    const out = [...songs];
+    const indicesToEnrich = out
+      .map((s, idx) => (!s.image || !s.streamUrl ? idx : -1))
+      .filter((idx) => idx !== -1)
+      .slice(0, maxEnrich);
+
+    for (let i = 0; i < indicesToEnrich.length; i += concurrency) {
+      const slice = indicesToEnrich.slice(i, i + concurrency);
+      const enriched = await Promise.all(
+        slice.map((idx) => enrichSongWithArtworkAndPreview(out[idx], artworkSource, { deepEnrich: true }))
+      );
+      slice.forEach((idx, pos) => {
+        if (enriched[pos]) out[idx] = enriched[pos];
+      });
+    }
+    return out;
+  }
+
+  // User explicitly selected Apple iTunes artwork: enrich visible slice safely in parallel batches
+  const out = [...songs];
+  const limit = Math.min(out.length, maxEnrich);
+  for (let i = 0; i < limit; i += concurrency) {
+    const chunk = out.slice(i, i + concurrency);
+    const enriched = await Promise.all(
+      chunk.map((s) => enrichSongWithArtworkAndPreview(s, 'itunes', { deepEnrich: true }))
+    );
+    enriched.forEach((item, offset) => {
+      if (item) out[i + offset] = item;
+    });
+  }
+  return out;
+}
+
+export async function getProvidersStatus() {
+  const [jiosaavn, itunes] = await Promise.all([
+    checkJioSaavnAvailability(),
+    checkItunesAvailability(),
+  ]);
+  return {
+    jiosaavn,
+    itunes,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+export async function getPopularIndianArtists() {
+  return withCache('music:popular_artists:v2', 12 * 60 * 60 * 1000, async () => {
+    const results = await Promise.all(
+      POPULAR_INDIAN_ARTISTS_QUERIES.slice(0, 20).map(async (name) => {
+        try {
+          const res = await searchSaavnArtists(name, { page: 1, limit: 2 });
+          const exact = res.results.find(
+            (a) => a.name.toLowerCase() === name.toLowerCase()
+          );
+          return exact || res.results[0] || null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    const dedup = [];
+    const seen = new Set();
+    for (const a of results) {
+      if (a?.id && !seen.has(a.id)) {
+        seen.add(a.id);
+        dedup.push(a);
+      }
+    }
+    return dedup;
+  });
+}
+
+export async function getTopArtistsForPreferences({ languages = ['hindi'], limit = 20 } = {}) {
+  const safeLangs = (Array.isArray(languages) ? languages : [languages])
+    .map((l) => String(l || 'hindi').toLowerCase().trim())
+    .filter(Boolean);
+  const key = `music:pref_top_artists:${safeLangs.join(',') || 'hindi'}:${limit}`;
+
+  return withCache(key, 6 * 60 * 60 * 1000, async () => {
+    const queryNames = [];
+    const seenNames = new Set();
+    const pushName = (n) => {
+      const k = String(n || '').trim().toLowerCase();
+      if (k && !seenNames.has(k)) {
+        seenNames.add(k);
+        queryNames.push(n.trim());
+      }
+    };
+
+    safeLangs.forEach((lang) => {
+      const list = LANGUAGE_ARTIST_QUERIES[lang];
+      if (Array.isArray(list)) list.forEach(pushName);
+    });
+    POPULAR_INDIAN_ARTISTS_QUERIES.forEach(pushName);
+
+    const candidates = queryNames.slice(0, limit + 6);
+    const resolved = await Promise.all(
+      candidates.map(async (name) => {
+        try {
+          const res = await searchSaavnArtists(name, { page: 1, limit: 2 });
+          const exact = res.results.find((a) => a.name.toLowerCase() === name.toLowerCase());
+          if (exact) return exact;
+          if (res.results[0]) return res.results[0];
+          const itunesRes = await searchItunesArtists(name, { limit: 1 }).catch(() => []);
+          return itunesRes[0] || null;
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    const out = [];
+    const seenIds = new Set();
+    for (const a of resolved) {
+      if (a?.id && !seenIds.has(String(a.id))) {
+        seenIds.add(String(a.id));
+        out.push(a);
+        if (out.length >= limit) break;
+      }
+    }
+    return out;
+  });
+}
+
+export async function getMusicHomeFeed({ language = 'hindi', artworkSource = 'jiosaavn' } = {}) {
+  const safeLang = (language || 'hindi').toLowerCase();
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+
+  return withCache(`music:home:${safeLang}:${safeArt}`, 5 * 60 * 1000, async () => {
+    const [providers, saavnModules, popularArtists] = await Promise.all([
+      getProvidersStatus(),
+      getSaavnHomeModules(safeLang).catch(() => null),
+      getPopularIndianArtists().catch(() => []),
+    ]);
+
+    let trendingSongs = saavnModules?.trendingSongs || [];
+    let newAlbums = saavnModules?.newAlbums || [];
+    let playlists = saavnModules?.playlists || [];
+
+    // Language-specific enrichment if JioSaavn launch/trending returned fewer than 20
+    if (trendingSongs.length < 20) {
+      const langSearch = await searchSaavnSongs(`${safeLang} trending songs`, { limit: 20 }).catch(() => ({ results: [] }));
+      for (const s of langSearch.results || []) {
+        if (!trendingSongs.some((t) => t.id === s.id)) {
+          trendingSongs.push(s);
+        }
+      }
+    }
+
+    if (newAlbums.length < 20) {
+      const albSearch = await searchSaavnAlbums(`new ${safeLang} songs`, { limit: 20 }).catch(() => ({ results: [] }));
+      for (const a of albSearch.results || []) {
+        if (!newAlbums.some((x) => x.id === a.id)) newAlbums.push(a);
+      }
+    }
+
+    if (playlists.length < 20) {
+      const plSearch = await searchSaavnPlaylists(`top ${safeLang} hits`, { limit: 20 }).catch(() => ({ results: [] }));
+      for (const p of plSearch.results || []) {
+        if (!playlists.some((x) => x.id === p.id)) playlists.push(p);
+      }
+    }
+
+    // Complete fallback to iTunes if JioSaavn completely failed
+    let fallbackUsed = false;
+    if (trendingSongs.length === 0 && newAlbums.length === 0) {
+      fallbackUsed = true;
+      const [itunesSongs, itunesAlbums] = await Promise.all([
+        searchItunesSongs(`${safeLang} top hits india`, { limit: 20 }),
+        searchItunesAlbums(`${safeLang} bollywood`, { limit: 16 }),
+      ]);
+      trendingSongs = itunesSongs;
+      newAlbums = itunesAlbums;
+    }
+
+    const enrichedTrending = await enrichSongsList(trendingSongs.slice(0, 20), safeArt, { maxEnrich: 20 });
+
+    return {
+      language: safeLang,
+      artworkSource: safeArt,
+      providers,
+      fallbackUsed,
+      trendingSongs: enrichedTrending,
+      newReleases: newAlbums.slice(0, 20),
+      recommendedPlaylists: playlists.slice(0, 20),
+      popularArtists,
+      moods: MOOD_DISCOVERY_ITEMS,
+    };
+  });
+}
+
+export async function searchMusicCatalog({
+  query,
+  type = 'all',
+  language = '',
+  page = 1,
+  limit = 20,
+  artworkSource = 'jiosaavn',
+} = {}) {
+  const cleanQuery = (query || '').trim();
+  if (!cleanQuery) {
+    return {
+      songs: [],
+      albums: [],
+      artists: [],
+      playlists: [],
+      totals: { songs: 0, albums: 0, artists: 0, playlists: 0 },
+    };
+  }
+
+  const effectiveQuery = language && language !== 'all' ? `${cleanQuery} ${language}` : cleanQuery;
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+  const key = `music:search:${type}:${effectiveQuery.toLowerCase()}:p${page}:l${limit}:${safeArt}`;
+
+  return withCache(key, 3 * 60 * 1000, async () => {
+    const fetchSongs = type === 'all' || type === 'songs';
+    const fetchAlbums = type === 'all' || type === 'albums';
+    const fetchArtists = type === 'all' || type === 'artists';
+    const fetchPlaylists = type === 'all' || type === 'playlists';
+
+    const [songsRes, albumsRes, artistsRes, playlistsRes] = await Promise.all([
+      fetchSongs ? searchSaavnSongs(effectiveQuery, { page, limit }).catch(() => ({ results: [], total: 0 })) : { results: [], total: 0 },
+      fetchAlbums ? searchSaavnAlbums(effectiveQuery, { page, limit: Math.min(limit, 15) }).catch(() => ({ results: [], total: 0 })) : { results: [], total: 0 },
+      fetchArtists ? searchSaavnArtists(cleanQuery, { page, limit: Math.min(limit, 12) }).catch(() => ({ results: [], total: 0 })) : { results: [], total: 0 },
+      fetchPlaylists ? searchSaavnPlaylists(effectiveQuery, { page, limit: Math.min(limit, 12) }).catch(() => ({ results: [], total: 0 })) : { results: [], total: 0 },
+    ]);
+
+    let songs = songsRes.results || [];
+    let albums = albumsRes.results || [];
+    let artists = artistsRes.results || [];
+    const playlists = playlistsRes.results || [];
+
+    // Secondary iTunes fallback if JioSaavn yielded nothing
+    if (fetchSongs && songs.length === 0) {
+      songs = await searchItunesSongs(effectiveQuery, { limit });
+    }
+    if (fetchAlbums && albums.length === 0) {
+      albums = await searchItunesAlbums(effectiveQuery, { limit: Math.min(limit, 15) });
+    }
+    if (fetchArtists && artists.length === 0) {
+      artists = await searchItunesArtists(cleanQuery, { limit: 10 });
+    }
+
+    const enrichedSongs = await enrichSongsList(songs, safeArt, { maxEnrich: Math.min(songs.length, 16) });
+    const bestMatches = page === 1
+      ? rankBestSearchMatches(cleanQuery, {
+          songs: enrichedSongs,
+          artists,
+          albums,
+          playlists,
+        }).slice(0, 5)
+      : [];
+
+    return {
+      query: cleanQuery,
+      bestMatches,
+      songs: enrichedSongs,
+      albums,
+      artists,
+      playlists,
+      totals: {
+        songs: songsRes.total || enrichedSongs.length,
+        albums: albumsRes.total || albums.length,
+        artists: artistsRes.total || artists.length,
+        playlists: playlistsRes.total || playlists.length,
+      },
+    };
+  });
+}
+
+function rankBestSearchMatches(queryText, { songs = [], artists = [], albums = [], playlists = [] }) {
+  const qNorm = normalizeTextForMatch(queryText);
+  const rawLower = String(queryText || '').trim().toLowerCase();
+  if (!qNorm && !rawLower) return [];
+
+  const scoreItem = (item, kind, idx) => {
+    const rawName = String(item?.title || item?.name || '').trim();
+    const rawLowerName = rawName.toLowerCase();
+    const normName = normalizeTextForMatch(rawName);
+    const normSub = normalizeTextForMatch(item?.primaryArtistsText || item?.subtitle || '');
+
+    let matchTier = 1;
+    let textScore = 0;
+
+    if (rawLowerName === rawLower || (qNorm && normName === qNorm)) {
+      matchTier = 5; // Exact match
+      textScore = 100;
+    } else if (rawLowerName.startsWith(rawLower) || (qNorm && normName.startsWith(qNorm))) {
+      matchTier = 4; // Prefix match
+      textScore = 82;
+    } else if (rawLowerName.includes(rawLower) || (qNorm && normName.includes(qNorm))) {
+      matchTier = 3; // Substring match
+      textScore = 66;
+    } else if (qNorm && (normSub === qNorm || normSub.includes(qNorm))) {
+      matchTier = 2; // Artist / subtitle match
+      textScore = 52;
+    } else {
+      matchTier = 1;
+      textScore = Math.round(tokenSimilarity(qNorm, normName) * 45);
+    }
+
+    const playCount = Number(item?.playCount || 0);
+    const followerCount = Number(item?.followerCount || 0);
+    const songCount = Number(item?.songCount || 0);
+    const popularityMetric =
+      kind === 'song'
+        ? playCount
+        : kind === 'artist'
+          ? followerCount + (item?.isVerified ? 500000 : 0) + (idx === 0 ? 50000 : 0)
+          : kind === 'playlist'
+            ? followerCount || songCount * 5000
+            : playCount || songCount * 3000;
+
+    // Combine exactness tier with log-scaled popularity & position fallback
+    const popBoost = popularityMetric > 0 ? Math.log10(popularityMetric + 1) * 7 : 0;
+    const positionBonus = Math.max(0, 10 - idx) * 0.6;
+    const totalScore = textScore + popBoost + positionBonus;
+
+    return {
+      kind,
+      item,
+      matchTier,
+      popularityMetric,
+      totalScore,
+    };
+  };
+
+  const candidates = [
+    ...artists.slice(0, 6).map((a, i) => scoreItem(a, 'artist', i)),
+    ...songs.slice(0, 12).map((s, i) => scoreItem(s, 'song', i)),
+    ...albums.slice(0, 6).map((alb, i) => scoreItem(alb, 'album', i)),
+    ...playlists.slice(0, 6).map((pl, i) => scoreItem(pl, 'playlist', i)),
+  ];
+
+  // If multiple exact matches exist (same matchTier), highest playCount/popularity wins!
+  candidates.sort((a, b) => {
+    if (b.matchTier !== a.matchTier) return b.matchTier - a.matchTier;
+    if (b.popularityMetric !== a.popularityMetric) return b.popularityMetric - a.popularityMetric;
+    return b.totalScore - a.totalScore;
+  });
+
+  // Deduplicate by kind+id
+  const seen = new Set();
+  const top = [];
+  for (const c of candidates) {
+    const k = `${c.kind}:${c.item?.id}`;
+    if (!seen.has(k) && c.item?.id) {
+      seen.add(k);
+      top.push({ kind: c.kind, ...c.item });
+      if (top.length >= 5) break;
+    }
+  }
+  return top;
+}
+
+export async function getSongDetails(id, { artworkSource = 'jiosaavn' } = {}) {
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+  return withCache(`music:song:${id}:${safeArt}`, 10 * 60 * 1000, async () => {
+    let song = null;
+    if (String(id).startsWith('itunes_')) {
+      song = await getItunesSongById(id);
+    } else {
+      song = await getSaavnSongById(id).catch(() => null);
+    }
+
+    if (!song) return null;
+
+    const firstArtist =
+      song.artists?.[0]?.name ||
+      String(song.primaryArtistsText || '').split(',')[0]?.trim() ||
+      '';
+    const songLang = (song.language || 'hindi').toLowerCase();
+    const playlistQuery = [firstArtist, songLang].filter(Boolean).join(' ') || `top ${songLang} hits`;
+
+    const [enrichedSong, recommendations, primaryPlRes] = await Promise.all([
+      enrichSongWithArtworkAndPreview(song, safeArt, { deepEnrich: true }),
+      String(id).startsWith('itunes_')
+        ? searchItunesSongs(song.primaryArtistsText || song.title, { limit: 14 })
+        : getSaavnSongRecommendations(song.id, 14),
+      searchSaavnPlaylists(playlistQuery, { limit: 14 }).catch(() => ({ results: [] })),
+    ]);
+
+    let relatedPlaylists = primaryPlRes?.results || [];
+    if (relatedPlaylists.length < 4) {
+      const fallbackPlRes = await searchSaavnPlaylists(`top ${songLang} hits`, { limit: 14 }).catch(
+        () => ({ results: [] })
+      );
+      const seenPl = new Set(relatedPlaylists.map((p) => p.id));
+      for (const p of fallbackPlRes?.results || []) {
+        if (p?.id && !seenPl.has(p.id)) {
+          seenPl.add(p.id);
+          relatedPlaylists.push(p);
+        }
+      }
+    }
+
+    let related = await enrichSongsList(
+      recommendations.filter((r) => r.id !== song.id).slice(0, 14),
+      safeArt,
+      { maxEnrich: 14 }
+    );
+
+    if (related.length === 0 && firstArtist) {
+      const artistSongs = await searchSaavnSongs(firstArtist, { limit: 14 }).catch(() => ({ results: [] }));
+      related = await enrichSongsList(
+        (artistSongs.results || []).filter((r) => r.id !== song.id).slice(0, 14),
+        safeArt,
+        { maxEnrich: 14 }
+      );
+    }
+
+    return {
+      song: enrichedSong,
+      relatedSongs: related,
+      relatedPlaylists: relatedPlaylists.slice(0, 14),
+    };
+  });
+}
+
+export async function getAlbumDetails(id, { artworkSource = 'jiosaavn' } = {}) {
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+  return withCache(`music:album:${id}:${safeArt}`, 10 * 60 * 1000, async () => {
+    const album = String(id).startsWith('itunes_alb_')
+      ? await getItunesAlbumById(id)
+      : await getSaavnAlbumById(id).catch(() => null);
+
+    if (!album) return null;
+
+    const enrichedTracks = await enrichSongsList(album.tracks || [], safeArt, {
+      maxEnrich: Math.min((album.tracks || []).length, 25),
+    });
+
+    const totalDurationSec = enrichedTracks.reduce((acc, t) => acc + (Number(t.durationSec) || 0), 0);
+
+    let albumImage = album.image;
+    if (safeArt === 'itunes' && enrichedTracks[0]?.image) {
+      albumImage = enrichedTracks[0].image;
+    }
+
+    return {
+      ...album,
+      image: albumImage,
+      tracks: enrichedTracks,
+      totalDurationSec,
+    };
+  });
+}
+
+function dedupeSongsByNormalizedTitle(songs = []) {
+  const byTitle = new Map();
+  const seenIds = new Set();
+
+  for (const s of songs) {
+    if (!s?.id || seenIds.has(String(s.id))) continue;
+    seenIds.add(String(s.id));
+
+    const normTitle = normalizeTextForMatch(s.title) || String(s.title || '').trim().toLowerCase();
+    if (!normTitle) continue;
+
+    const existing = byTitle.get(normTitle);
+    if (!existing) {
+      byTitle.set(normTitle, s);
+    } else if (Number(s.playCount || 0) > Number(existing.playCount || 0)) {
+      byTitle.set(normTitle, s);
+    }
+  }
+
+  return Array.from(byTitle.values());
+}
+
+export async function getArtistDetails(id, { page = 1, artworkSource = 'jiosaavn' } = {}) {
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+  return withCache(`music:artist:${id}:p${page}:${safeArt}`, 10 * 60 * 1000, async () => {
+    const profile = String(id).startsWith('itunes_art_')
+      ? await getItunesArtistById(id)
+      : await getSaavnArtistById(id, { page }).catch(() => null);
+
+    if (!profile) return null;
+
+    const uniqueTopSongs = dedupeSongsByNormalizedTitle(profile.topSongs || []);
+
+    const [enrichedTopSongs, relatedArtists] = await Promise.all([
+      enrichSongsList(uniqueTopSongs.slice(0, 20), safeArt, { maxEnrich: 20 }),
+      searchSaavnArtists(profile.artist?.dominantLanguage || 'indian singers', { limit: 8 })
+        .then((r) => (r.results || []).filter((a) => a.id !== profile.artist.id).slice(0, 8))
+        .catch(() => []),
+    ]);
+
+    return {
+      ...profile,
+      topSongs: enrichedTopSongs,
+      relatedArtists,
+    };
+  });
+}
+
+export async function getPlaylistDetails(id, { artworkSource = 'jiosaavn' } = {}) {
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+  return withCache(`music:playlist:${id}:${safeArt}`, 5 * 60 * 1000, async () => {
+    const playlist = await getSaavnPlaylistById(id).catch(() => null);
+    if (!playlist) return null;
+    const enrichedTracks = await enrichSongsList(playlist.tracks || [], safeArt, {
+      maxEnrich: Math.min((playlist.tracks || []).length, 30),
+    });
+
+    const existingTrackIds = new Set(enrichedTracks.map((t) => String(t.id)));
+    const seedTrack = enrichedTracks[0] || null;
+    const seedLang = (playlist.language || seedTrack?.language || 'hindi').toLowerCase();
+    const seedArtist =
+      seedTrack?.artists?.[0]?.name ||
+      String(seedTrack?.primaryArtistsText || '').split(',')[0]?.trim() ||
+      '';
+    const plSearchQuery =
+      [seedArtist || playlist.title?.split(' ').slice(0, 2).join(' '), seedLang]
+        .filter(Boolean)
+        .join(' ') || `top ${seedLang} hits`;
+
+    const [recoSongsRaw, searchSongsRes, plSearchRes] = await Promise.all([
+      seedTrack?.id && !String(seedTrack.id).startsWith('itunes_')
+        ? getSaavnSongRecommendations(seedTrack.id, 16).catch(() => [])
+        : Promise.resolve([]),
+      searchSaavnSongs(seedArtist ? `${seedArtist} ${seedLang}` : `${seedLang} hits`, {
+        limit: 16,
+      }).catch(() => ({ results: [] })),
+      searchSaavnPlaylists(plSearchQuery, { limit: 15 }).catch(() => ({ results: [] })),
+    ]);
+
+    const mergedSongsRaw = [];
+    const seenSongIds = new Set(existingTrackIds);
+    for (const s of [...(recoSongsRaw || []), ...(searchSongsRes?.results || [])]) {
+      if (s?.id && !seenSongIds.has(String(s.id))) {
+        seenSongIds.add(String(s.id));
+        mergedSongsRaw.push(s);
+        if (mergedSongsRaw.length >= 16) break;
+      }
+    }
+
+    let relatedPlaylists = (plSearchRes?.results || []).filter(
+      (p) => p?.id && String(p.id) !== String(playlist.id)
+    );
+    if (relatedPlaylists.length < 6) {
+      const fallbackPls = await searchSaavnPlaylists(`top ${seedLang} hits`, { limit: 15 }).catch(
+        () => ({ results: [] })
+      );
+      const seenPlIds = new Set([String(playlist.id), ...relatedPlaylists.map((p) => String(p.id))]);
+      for (const p of fallbackPls?.results || []) {
+        if (p?.id && !seenPlIds.has(String(p.id))) {
+          seenPlIds.add(String(p.id));
+          relatedPlaylists.push(p);
+        }
+      }
+    }
+
+    const relatedSongs = await enrichSongsList(mergedSongsRaw, safeArt, {
+      maxEnrich: Math.min(mergedSongsRaw.length, 16),
+    });
+
+    return {
+      ...playlist,
+      tracks: enrichedTracks,
+      relatedSongs,
+      relatedPlaylists: relatedPlaylists.slice(0, 14),
+    };
+  });
+}
+
+export async function getMoodDiscoveryFeed(moodId, { language = 'hindi', artworkSource = 'jiosaavn' } = {}) {
+  const mood = MOOD_DISCOVERY_ITEMS.find((m) => m.id === moodId) || MOOD_DISCOVERY_ITEMS[0];
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+  const query = language && language !== 'all' ? `${mood.label} ${language} songs` : mood.query;
+
+  return withCache(`music:mood:${mood.id}:${language}:${safeArt}`, 10 * 60 * 1000, async () => {
+    const [songsRes, playlistsRes] = await Promise.all([
+      searchSaavnSongs(query, { limit: 20 }).catch(() => ({ results: [] })),
+      searchSaavnPlaylists(`${mood.label} ${language}`, { limit: 10 }).catch(() => ({ results: [] })),
+    ]);
+
+    let songs = songsRes.results || [];
+    if (songs.length === 0) {
+      songs = await searchItunesSongs(query, { limit: 20 });
+    }
+
+    const enrichedSongs = await enrichSongsList(songs, safeArt, { maxEnrich: 20 });
+    return {
+      mood,
+      songs: enrichedSongs,
+      playlists: playlistsRes.results || [],
+    };
+  });
+}
+
+export async function getYouMayLikeFeed({
+  artists = [],
+  language = 'hindi',
+  page = 1,
+  limit = 12,
+  artworkSource = 'jiosaavn',
+} = {}) {
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+  const safePage = Math.max(1, Number(page || 1));
+  const safeLimit = Math.min(24, Math.max(6, Number(limit || 12)));
+
+  let artistPool = Array.isArray(artists)
+    ? artists.filter((a) => a && (a.id || a.name))
+    : [];
+
+  if (artistPool.length === 0) {
+    const fallback = await getTopArtistsForPreferences({
+      languages: [language || 'hindi'],
+      limit: 6,
+    }).catch(() => []);
+    artistPool = fallback.map((a) => ({ id: a.id, name: a.name }));
+  }
+
+  // Deduplicate artistPool by lowercase name/id
+  const uniqueArtists = [];
+  const seenArtists = new Set();
+  for (const a of artistPool) {
+    const key = String(a.id || a.name).toLowerCase();
+    if (!seenArtists.has(key)) {
+      seenArtists.add(key);
+      uniqueArtists.push({ id: String(a.id || ''), name: String(a.name || '') });
+    }
+  }
+
+  if (uniqueArtists.length === 0) {
+    return { songs: [], page: safePage, hasMore: false };
+  }
+
+  const sig = uniqueArtists.map((a) => `${a.id}:${a.name}`).join('|').slice(0, 120);
+  const cacheKey = `music:you_may_like:${sig}:p${safePage}:l${safeLimit}:${safeArt}`;
+
+  return withCache(cacheKey, 4 * 60 * 1000, async () => {
+    const batchSize = Math.min(4, uniqueArtists.length);
+    const slots = [];
+    for (let i = 0; i < batchSize; i++) {
+      const globalIdx = (safePage - 1) * batchSize + i;
+      const artist = uniqueArtists[globalIdx % uniqueArtists.length];
+      const artistPage = Math.floor(globalIdx / uniqueArtists.length) + 1;
+      slots.push({ artist, artistPage });
+    }
+
+    const perArtistLists = await Promise.all(
+      slots.map(async ({ artist, artistPage }) => {
+        try {
+          if (artist.id && /^\d+$/.test(artist.id)) {
+            const prof = await getSaavnArtistById(artist.id, { page: artistPage }).catch(() => null);
+            if (prof?.topSongs?.length > 0) {
+              return prof.topSongs;
+            }
+          }
+          if (artist.name) {
+            const res = await searchSaavnSongs(artist.name, { page: artistPage, limit: 10 }).catch(() => ({
+              results: [],
+            }));
+            if (res.results?.length > 0) return res.results;
+            if (artistPage === 1) {
+              return await searchItunesSongs(artist.name, { limit: 6 }).catch(() => []);
+            }
+          }
+          return [];
+        } catch {
+          return [];
+        }
+      })
+    );
+
+    // Interleave round-robin across artists for variety
+    const interleaved = [];
+    const seenSongIds = new Set();
+    const maxLen = Math.max(0, ...perArtistLists.map((list) => list.length));
+    for (let row = 0; row < maxLen; row++) {
+      for (const list of perArtistLists) {
+        const s = list[row];
+        if (s?.id && !seenSongIds.has(s.id)) {
+          seenSongIds.add(s.id);
+          interleaved.push(s);
+          if (interleaved.length >= safeLimit) break;
+        }
+      }
+      if (interleaved.length >= safeLimit) break;
+    }
+
+    const enriched = await enrichSongsList(interleaved, safeArt, {
+      maxEnrich: Math.min(interleaved.length, safeLimit),
+    });
+
+    return {
+      songs: enriched,
+      page: safePage,
+      hasMore: enriched.length > 0 && safePage < 25,
+    };
+  });
+}
+
+export async function getHomeSectionPage({
+  section,
+  language = 'hindi',
+  page = 1,
+  limit = 16,
+  artworkSource = 'jiosaavn',
+} = {}) {
+  const safeLang = (language || 'hindi').toLowerCase();
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+  const safePage = Math.max(1, Number(page || 1));
+  const safeLimit = Math.min(24, Math.max(8, Number(limit || 16)));
+  const cacheKey = `music:home_more:${section}:${safeLang}:p${safePage}:l${safeLimit}:${safeArt}`;
+
+  return withCache(cacheKey, 5 * 60 * 1000, async () => {
+    if (section === 'trending') {
+      const queries = [
+        `${safeLang} trending songs`,
+        `${safeLang} top hits`,
+        `${safeLang} latest songs`,
+        `${safeLang} superhit songs`,
+        `${safeLang} popular songs`,
+      ];
+      const qIdx = (safePage - 1) % queries.length;
+      const saavnPage = Math.floor((safePage - 1) / queries.length) + 1;
+
+      const res = await searchSaavnSongs(queries[qIdx], {
+        page: saavnPage,
+        limit: safeLimit,
+      }).catch(() => ({ results: [] }));
+
+      let songs = res.results || [];
+      if (songs.length === 0) {
+        songs = await searchItunesSongs(`${safeLang} hits`, { limit: safeLimit }).catch(() => []);
+      }
+
+      const enriched = await enrichSongsList(songs, safeArt, {
+        maxEnrich: Math.min(songs.length, safeLimit),
+      });
+
+      return {
+        items: enriched,
+        page: safePage,
+        hasMore: enriched.length > 0 && safePage < 20,
+      };
+    }
+
+    if (section === 'new_releases') {
+      const queries = [
+        `new ${safeLang} songs`,
+        `${safeLang} latest album`,
+        `${safeLang} 2026`,
+        `${safeLang} 2025`,
+        `${safeLang} new movie songs`,
+      ];
+      const qIdx = (safePage - 1) % queries.length;
+      const saavnPage = Math.floor((safePage - 1) / queries.length) + 1;
+
+      const res = await searchSaavnAlbums(queries[qIdx], {
+        page: saavnPage,
+        limit: safeLimit,
+      }).catch(() => ({ results: [] }));
+
+      let albums = res.results || [];
+      if (albums.length === 0 && safePage <= 2) {
+        albums = await searchItunesAlbums(`${safeLang} new album`, { limit: safeLimit }).catch(() => []);
+      }
+
+      return {
+        items: albums,
+        page: safePage,
+        hasMore: albums.length > 0 && safePage < 20,
+      };
+    }
+
+    if (section === 'popular_artists') {
+      // Combine language-specific artist names (page 2) + paginated artist search across queries
+      const langNames = LANGUAGE_ARTIST_QUERIES[safeLang] || [];
+      if (safePage === 2 && langNames.length > 0) {
+        const resolved = await Promise.all(
+          langNames.slice(0, 16).map(async (name) => {
+            try {
+              const res = await searchSaavnArtists(name, { page: 1, limit: 1 });
+              return res.results[0] || null;
+            } catch {
+              return null;
+            }
+          })
+        );
+        const dedup = [];
+        const seen = new Set();
+        for (const a of resolved) {
+          if (a?.id && !seen.has(a.id)) {
+            seen.add(a.id);
+            dedup.push(a);
+          }
+        }
+        if (dedup.length > 0) {
+          return {
+            items: dedup,
+            page: safePage,
+            hasMore: true,
+          };
+        }
+      }
+
+      const queries = [
+        `${safeLang} singers`,
+        'indian singers',
+        `${safeLang} playback singers`,
+        'bollywood singers',
+        'top music artists',
+      ];
+      const offset = langNames.length > 0 ? Math.max(0, safePage - 3) : Math.max(0, safePage - 2);
+      const qIdx = offset % queries.length;
+      const saavnPage = Math.floor(offset / queries.length) + 1;
+
+      const res = await searchSaavnArtists(queries[qIdx], {
+        page: saavnPage,
+        limit: safeLimit,
+      }).catch(() => ({ results: [] }));
+
+      let artists = res.results || [];
+      if (artists.length === 0 && safePage <= 3) {
+        artists = await searchItunesArtists(queries[qIdx], { limit: safeLimit }).catch(() => []);
+      }
+
+      return {
+        items: artists,
+        page: safePage,
+        hasMore: artists.length > 0 && safePage < 15,
+      };
+    }
+
+    return { items: [], page: safePage, hasMore: false };
+  });
+}
+
+export async function generateAlgorithmicNextQueue({
+  seedSong = null,
+  excludeIds = [],
+  excludeTitles = [],
+  followedArtists = [],
+  selectedArtists = [],
+  preferredLanguages = ['hindi'],
+  artworkSource = 'jiosaavn',
+  limit = 15,
+} = {}) {
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+  const mergedArtists = [];
+  const seenArt = new Set();
+  for (const a of [...(followedArtists || []), ...(selectedArtists || [])]) {
+    const k = String(a?.id || a?.name || '').toLowerCase();
+    if (k && !seenArt.has(k)) {
+      seenArt.add(k);
+      mergedArtists.push(a);
+    }
+  }
+
+  const primaryLang = (seedSong?.language || preferredLanguages[0] || 'hindi').toLowerCase();
+  const seedArtist =
+    seedSong?.artists?.[0]?.name ||
+    String(seedSong?.primaryArtistsText || '').split(',')[0]?.trim() ||
+    '';
+
+  // Pick up to 2 user followed/selected artists rotated for diversity
+  const shuffledUserArtists = [...mergedArtists].sort(() => Math.random() - 0.5).slice(0, 2);
+
+  const tasks = [];
+
+  // 1. Seed song recommendations
+  if (seedSong?.id) {
+    tasks.push(
+      (String(seedSong.id).startsWith('itunes_')
+        ? searchItunesSongs(seedArtist || seedSong.title, { limit: 14 })
+        : getSaavnSongRecommendations(seedSong.id, 16)
+      )
+        .then((list) => (list || []).map((song) => ({ song, sourceTag: 'reco' })))
+        .catch(() => [])
+    );
+  }
+
+  // 2. Seed song artist songs
+  if (seedArtist) {
+    tasks.push(
+      searchSaavnSongs(`${seedArtist} ${primaryLang}`, { page: 1, limit: 12 })
+        .then((r) => (r.results || []).map((song) => ({ song, sourceTag: 'seed_artist' })))
+        .catch(() => [])
+    );
+  }
+
+  // 3. Genre / language match
+  const genreQuery = [seedSong?.genre, primaryLang, 'hits'].filter(Boolean).join(' ');
+  tasks.push(
+    searchSaavnSongs(genreQuery, { page: Math.floor(Math.random() * 2) + 1, limit: 12 })
+      .then((r) => (r.results || []).map((song) => ({ song, sourceTag: 'genre' })))
+      .catch(() => [])
+  );
+
+  // 4. Followed / selected artist tracks
+  for (const art of shuffledUserArtists) {
+    if (art?.name) {
+      tasks.push(
+        searchSaavnSongs(art.name, { page: Math.floor(Math.random() * 2) + 1, limit: 10 })
+          .then((r) => (r.results || []).map((song) => ({ song, sourceTag: 'followed_artist' })))
+          .catch(() => [])
+      );
+    }
+  }
+
+  const candidateBatches = await Promise.all(tasks);
+  let allTagged = candidateBatches.flat();
+
+  // Fallback if providers returned few items
+  if (allTagged.length < 6) {
+    const fallbackRes = await searchSaavnSongs(`${primaryLang} trending songs`, { limit: 18 }).catch(
+      () => ({ results: [] })
+    );
+    allTagged = [
+      ...allTagged,
+      ...(fallbackRes.results || []).map((song) => ({ song, sourceTag: 'search' })),
+    ];
+  }
+
+  const ranked = rankAndDeduplicateQueueTracks(allTagged, {
+    seedSong,
+    excludeIds,
+    excludeTitles,
+    followedArtists: mergedArtists,
+    preferredLanguages,
+    limit,
+  });
+
+  return enrichSongsList(ranked, safeArt, { maxEnrich: Math.min(ranked.length, limit) });
+}
+
+export async function getRelatedArtistsForSelection({
+  artistId = '',
+  artistName = '',
+  language = 'hindi',
+  excludeIds = [],
+  limit = 5,
+} = {}) {
+  const cleanName = String(artistName || '').trim();
+  const safeLang = String(language || 'hindi').toLowerCase();
+  const cacheKey = `music:related_artists:${artistId || cleanName}:${safeLang}:${limit}`;
+
+  return withCache(cacheKey, 6 * 60 * 60 * 1000, async () => {
+    const excludeSet = new Set(excludeIds.map((x) => String(x)));
+    if (artistId) excludeSet.add(String(artistId));
+
+    const candidates = [];
+    // Strategy 1: fetch songs by this artist & extract co-artists / featured singers
+    if (cleanName) {
+      const songsRes = await searchSaavnSongs(cleanName, { page: 1, limit: 15 }).catch(() => ({
+        results: [],
+      }));
+      for (const song of songsRes.results || []) {
+        for (const a of song.artists || []) {
+          if (
+            a?.id &&
+            a?.name &&
+            a.name.toLowerCase() !== cleanName.toLowerCase() &&
+            !excludeSet.has(String(a.id))
+          ) {
+            candidates.push(a);
+          }
+        }
+      }
+    }
+
+    // Strategy 2: search same-language singers / artist profile related artists
+    const [langSingers, profile] = await Promise.all([
+      searchSaavnArtists(`${safeLang} singers`, { page: 1, limit: 15 }).catch(() => ({ results: [] })),
+      artistId && /^\d+$/.test(String(artistId))
+        ? getSaavnArtistById(artistId, { page: 1 }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const profileLang = profile?.artist?.dominantLanguage || safeLang;
+    if (profileLang && profileLang !== safeLang) {
+      const profLangRes = await searchSaavnArtists(`${profileLang} singers`, {
+        page: 1,
+        limit: 12,
+      }).catch(() => ({ results: [] }));
+      candidates.push(...(profLangRes.results || []));
+    }
+    candidates.push(...(langSingers.results || []));
+
+    // Deduplicate and hydrate images for co-artists missing high-res images
+    const picked = [];
+    const seenIds = new Set(excludeSet);
+    const seenNames = new Set(cleanName ? [cleanName.toLowerCase()] : []);
+    for (const c of candidates) {
+      const cid = String(c?.id || '');
+      const cname = String(c?.name || '').trim().toLowerCase();
+      if (!cid || !cname || seenIds.has(cid) || seenNames.has(cname)) continue;
+      seenIds.add(cid);
+      seenNames.add(cname);
+      picked.push(c);
+      if (picked.length >= limit + 4) break;
+    }
+
+    // Ensure every returned artist has a proper photo if possible
+    const hydrated = await Promise.all(
+      picked.slice(0, limit).map(async (art) => {
+        if (art.image) return art;
+        const res = await searchSaavnArtists(art.name, { page: 1, limit: 1 }).catch(() => ({
+          results: [],
+        }));
+        return res.results?.[0] || art;
+      })
+    );
+
+    return hydrated.slice(0, limit);
+  });
+}
+
+export { resolveLyrics };
