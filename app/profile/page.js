@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import {
   CheckCircle2,
   Compass,
+  Download,
   Edit3,
   Heart,
   LogOut,
@@ -21,6 +22,7 @@ import MusicNavbar from '../components/music/MusicNavbar';
 import ArtistCircleCard from '../components/music/cards/ArtistCircleCard';
 import { useAuth } from '../context/AuthContext';
 import { useMusicPlayer } from '../context/MusicPlayerContext';
+import { usePwaInstall } from '../context/PwaInstallContext';
 import { SUPPORTED_LANGUAGES } from '../types/music';
 
 const GENDER_OPTIONS = [
@@ -36,6 +38,7 @@ function ProfilePageContent() {
   const searchParams = useSearchParams();
   const { currentUser, userProfile, updateUserProfile, logout } = useAuth();
   const { favorites, playlists, recentlyPlayed, followedArtists } = useMusicPlayer();
+  const { isInstalled, promptInstall } = usePwaInstall();
 
   const isEditOpen = searchParams?.get('edit_profile') === 'true';
 
@@ -44,6 +47,7 @@ function ProfilePageContent() {
   const [editAvatarLetter, setEditAvatarLetter] = useState('');
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [showAllArtists, setShowAllArtists] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -116,6 +120,10 @@ function ProfilePageContent() {
   const selectedOnboardingArtists = Array.isArray(userProfile?.selectedArtists)
     ? userProfile.selectedArtists
     : [];
+  const hasMoreArtists = selectedOnboardingArtists.length > 9;
+  const visibleArtists = showAllArtists
+    ? selectedOnboardingArtists
+    : selectedOnboardingArtists.slice(0, 9);
 
   const nameQuickLetters = useMemo(() => {
     const raw = (editName || displayName || 'G')
@@ -126,13 +134,18 @@ function ProfilePageContent() {
   }, [editName, displayName]);
 
   return (
-    <div className="min-h-screen bg-[#121212] text-white pb-28">
+    <div
+      className="min-h-screen w-full overflow-x-clip text-white pb-28"
+      style={{
+        background: 'linear-gradient(180deg, #163326 0%, #121212 340px, #121212 100%)',
+      }}
+    >
       <MusicNavbar />
 
       <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-8 space-y-8">
         {/* Flat Open Profile Header (No container cards, no pill buttons) */}
-        <header className="flex flex-col sm:flex-row sm:items-center gap-6 pb-6 border-b border-white/10">
-          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#1ed760] text-black flex items-center justify-center text-3xl sm:text-4xl font-black shrink-0 select-none">
+        <header className="flex flex-row items-center gap-4 sm:gap-6 pb-6 border-b border-white/10">
+          <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-full bg-[#1ed760] text-black flex items-center justify-center text-2xl sm:text-4xl font-black shrink-0 select-none">
             {effectiveLetter}
           </div>
 
@@ -141,7 +154,7 @@ function ProfilePageContent() {
               <User size={12} />
               <span>Profile</span>
             </p>
-            <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white truncate mt-1">
+            <h1 className="text-xl sm:text-4xl font-black tracking-tight text-white truncate mt-0.5 sm:mt-1">
               {displayName}
             </h1>
             <p className="text-xs sm:text-sm text-neutral-400 mt-1 truncate">
@@ -250,10 +263,38 @@ function ProfilePageContent() {
               </Link>
             </div>
           ) : (
-            <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-4">
-              {selectedOnboardingArtists.map((artist) => (
-                <ArtistCircleCard key={artist.id} artist={artist} />
-              ))}
+            <div className="space-y-3">
+              <div className="relative">
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 sm:gap-4">
+                  {visibleArtists.map((artist) => (
+                    <ArtistCircleCard key={artist.id} artist={artist} fluid />
+                  ))}
+                </div>
+
+                {hasMoreArtists && !showAllArtists && (
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#121212] via-[#121212]/90 to-transparent flex items-end justify-center pb-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllArtists(true)}
+                      className="pointer-events-auto px-5 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold shadow-xl transition cursor-pointer"
+                    >
+                      Show All ({selectedOnboardingArtists.length})
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {hasMoreArtists && showAllArtists && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllArtists(false)}
+                    className="px-4 py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-xs font-bold text-neutral-300 hover:text-white transition cursor-pointer"
+                  >
+                    Show Less
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -290,6 +331,19 @@ function ProfilePageContent() {
               <span>Log Out</span>
             </button>
           </div>
+
+          {!isInstalled && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={promptInstall}
+                className="px-4 py-2.5 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition cursor-pointer"
+              >
+                <Download size={15} />
+                <span>Install App</span>
+              </button>
+            </div>
+          )}
         </footer>
       </div>
 

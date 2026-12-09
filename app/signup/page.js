@@ -61,6 +61,18 @@ function GoogleIcon() {
   );
 }
 
+function FacebookIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+      <circle cx="12" cy="12" r="11" fill="#1877F2" />
+      <path
+        fill="#FFFFFF"
+        d="M15.4 12.6l.5-3h-2.9V7.7c0-.8.4-1.6 1.7-1.6H16V3.5s-1.2-.2-2.3-.2c-2.4 0-3.9 1.4-3.9 4v2.3H7.2v3h2.6v7.3c.5.1 1.1.1 1.6.1s1.1 0 1.6-.1v-7.3h2.4z"
+      />
+    </svg>
+  );
+}
+
 function AppleIcon() {
   return (
     <svg viewBox="0 0 24 24" className="w-5 h-5 fill-white" aria-hidden="true">
@@ -77,6 +89,7 @@ function SignupPageContent() {
     loading: authLoading,
     signUpWithEmail,
     signInWithGoogle,
+    signInWithFacebook,
     signInWithApple,
     createRecaptchaVerifier,
     sendPhoneOtp,
@@ -376,13 +389,7 @@ function SignupPageContent() {
   };
 
   return (
-    <div
-      className="min-h-screen text-white flex flex-col justify-between px-4 py-8 sm:py-10"
-      style={{
-        background:
-          'radial-gradient(circle at 0% 0%, rgba(30, 215, 96, 0.24) 0%, rgba(22, 51, 38, 0.36) 28%, #121212 65%)',
-      }}
-    >
+    <div className="min-h-screen bg-[#121212] text-white flex flex-col justify-between px-4 py-8 sm:py-10">
       <div id="signup-recaptcha-container" />
 
       <div className="w-full max-w-[400px] mx-auto flex flex-col items-center">
@@ -439,10 +446,11 @@ function SignupPageContent() {
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  setError('');
-                  setStep('phone');
+                  setError(
+                    'Mobile number sign-up is currently not working or not available. Please continue with Email, Google, or Facebook.'
+                  );
                 }}
-                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer"
+                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
               >
                 <Smartphone size={18} className="absolute left-5 text-neutral-200" />
                 <span>Sign up with phone number</span>
@@ -451,10 +459,8 @@ function SignupPageContent() {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() =>
-                  setError('Google sign-up is currently not working / not available. Please continue with email.')
-                }
-                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer"
+                onClick={() => handleSocialSignup(signInWithGoogle)}
+                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
               >
                 <span className="absolute left-5 flex items-center">
                   <GoogleIcon />
@@ -465,10 +471,24 @@ function SignupPageContent() {
               <button
                 type="button"
                 disabled={busy}
+                onClick={() => handleSocialSignup(signInWithFacebook)}
+                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
+              >
+                <span className="absolute left-5 flex items-center">
+                  <FacebookIcon />
+                </span>
+                <span>Sign up with Facebook</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
                 onClick={() =>
-                  setError('Apple sign-up is currently not working / not available. Please continue with email.')
+                  setError(
+                    'Apple sign-up is currently not working or not available. Please continue with Email, Google, or Facebook.'
+                  )
                 }
-                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer"
+                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
               >
                 <span className="absolute left-5 flex items-center">
                   <AppleIcon />

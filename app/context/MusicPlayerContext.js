@@ -64,11 +64,63 @@ function getEffectiveStreamUrl(song, settings) {
   return { url: '', isPreview: false, sourceLabel: 'No Audio Stream' };
 }
 
+function needsStreamEnrichment(song, forceRefresh = false) {
+  if (!song || song.customMediaUrl) return false;
+  return (
+    forceRefresh ||
+    (song.provider === 'jiosaavn' &&
+      (song.isPreviewOnly ||
+        !song.streamUrl ||
+        !song.streamUrlsByQuality ||
+        Object.keys(song.streamUrlsByQuality).length === 0))
+  );
+}
+
+function syncMediaSessionMetadata(song) {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !song) return;
+  try {
+    navigator.mediaSession.metadata = new window.MediaMetadata({
+      title: song.title || 'Unknown Track',
+      artist: song.primaryArtistsText || 'GaneshSpace Music',
+      album: song.albumName || 'GaneshSpace',
+      artwork: song.image
+        ? [{ src: song.image, sizes: '512x512', type: 'image/jpeg' }]
+        : [],
+    });
+  } catch {
+    // Ignore unsupported MediaMetadata environments
+  }
+}
+
+function syncMediaSessionPositionState(audio) {
+  if (
+    typeof navigator === 'undefined' ||
+    !('mediaSession' in navigator) ||
+    typeof navigator.mediaSession.setPositionState !== 'function' ||
+    !audio
+  ) {
+    return;
+  }
+  const dur = Number(audio.duration);
+  const pos = Number(audio.currentTime || 0);
+  if (!Number.isFinite(dur) || dur <= 0) return;
+  try {
+    navigator.mediaSession.setPositionState({
+      duration: dur,
+      playbackRate: Number(audio.playbackRate) > 0 ? audio.playbackRate : 1,
+      position: Math.max(0, Math.min(pos, dur)),
+    });
+  } catch {
+    // Ignore transient position state errors
+  }
+}
+
 export function MusicPlayerProvider({ children }) {
   const { currentUser, userProfile } = useAuth();
   const uid = currentUser?.uid || '';
 
   const audioRef = useRef(null);
+  const preloadAudioRef = useRef(null);
   const listenedSecondsRef = useRef(0);
   const playLoggedForSessionRef = useRef('');
   const playerRestoredUidRef = useRef('');
@@ -82,9 +134,21 @@ export function MusicPlayerProvider({ children }) {
   const retryActiveForAttemptRef = useRef(0);
   const queueRef = useRef([]);
   const queueIndexRef = useRef(-1);
+  const preQueueLengthRef = useRef(0);
+  const radioExcludeIdsRef = useRef([]);
+  const radioExcludeTitlesRef = useRef([]);
   const playNextRef = useRef(null);
   const radioRequestIdRef = useRef(0);
   const endlessPrefetchingRef = useRef(false);
+  const preEnrichedIdsRef = useRef(new Set());
+  const currentTrackRef = useRef(null);
+  const effectiveSourceRef = useRef({ url: '', isPreview: false, sourceLabel: 'No Audio Stream' });
+  const uidRef = useRef('');
+  const settingsRef = useRef(DEFAULT_MUSIC_SETTINGS);
+  const shuffleRef = useRef(false);
+  const repeatModeRef = useRef('off');
+  const scheduleRetryAndNextRef = useRef(null);
+  const lastMediaPosSyncRef = useRef(0);
 
   const [queue, setQueue] = useState([]);
   const [queueIndex, setQueueIndex] = useState(-1);
@@ -142,6 +206,15 @@ export function MusicPlayerProvider({ children }) {
     queueIndexRef.current = queueIndex;
   }, [queue, queueIndex]);
 
+  useEffect(() => {
+    currentTrackRef.current = currentTrack;
+    effectiveSourceRef.current = effectiveSource;
+    uidRef.current = uid;
+    settingsRef.current = settings;
+    shuffleRef.current = shuffle;
+    repeatModeRef.current = repeatMode;
+  }, [currentTrack, effectiveSource, uid, settings, shuffle, repeatMode]);
+
   const reloadUserLibrary = useCallback(async (targetUid) => {
     if (!targetUid) return;
     const [s, favs, recent, recPls, pls, artists] = await Promise.all([
@@ -174,6 +247,9 @@ export function MusicPlayerProvider({ children }) {
         audioRef.current.pause();
         audioRef.current.removeAttribute('src');
       }
+      if (preloadAudioRef.current) {
+        preloadAudioRef.current.removeAttribute('src');
+      }
       setQueue([]);
       setQueueIndex(-1);
       setIsPlaying(false);
@@ -200,6 +276,9 @@ export function MusicPlayerProvider({ children }) {
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.removeAttribute('src');
+    }
+    if (preloadAudioRef.current) {
+      preloadAudioRef.current.removeAttribute('src');
     }
     setIsPlaying(false);
     setIsBuffering(false);
@@ -320,10 +399,7 @@ export function MusicPlayerProvider({ children }) {
   const enrichMissingStreamIfNeeded = useCallback(async (song, forceRefresh = false) => {
     if (!song) return song;
     if (song.customMediaUrl) return song;
-    const needsFullUpgrade =
-      forceRefresh ||
-      (song.provider === 'jiosaavn' &&
-        (song.isPreviewOnly || !song.streamUrl || !song.streamUrlsByQuality || Object.keys(song.streamUrlsByQuality).length === 0));
+    const needsFullUpgrade = needsStreamEnrichment(song, forceRefresh);
     if (!needsFullUpgrade && (song.streamUrl || song.itunesPreviewUrl)) return song;
     try {
       const res = await fetch(
@@ -368,7 +444,6 @@ export function MusicPlayerProvider({ children }) {
             '';
           if (altUrl) {
             audio.src = altUrl;
-            audio.load();
             await audio.play();
             if (attemptId === playbackAttemptIdRef.current) {
               trackStartedPlayingRef.current = true;
@@ -408,8 +483,14 @@ export function MusicPlayerProvider({ children }) {
     [clearPlaybackRetryTimers, enrichMissingStreamIfNeeded, settings]
   );
 
-  const startTrackInAudio = useCallback(async (song) => {
-    if (!song) return;
+  useEffect(() => {
+    scheduleRetryAndNextRef.current = scheduleRetryAndNext;
+  }, [scheduleRetryAndNext]);
+
+  // Note: Keep the fast path synchronous right up to audio.play() (no await before .play())
+  // so mobile browsers do not drop background playback between songs when the screen is off.
+  const startTrackInAudio = useCallback((song) => {
+    if (!song) return Promise.resolve();
     clearPlaybackRetryTimers();
     const attemptId = ++playbackAttemptIdRef.current;
     trackStartedPlayingRef.current = false;
@@ -421,44 +502,72 @@ export function MusicPlayerProvider({ children }) {
     listenedSecondsRef.current = 0;
     playLoggedForSessionRef.current = '';
     setIsBuffering(true);
+    syncMediaSessionMetadata(song);
 
-    const resolvedSong = await enrichMissingStreamIfNeeded(song);
-    if (attemptId !== playbackAttemptIdRef.current) return;
+    const activeSettings = settingsRef.current || settings;
+    const initialSrc = getEffectiveStreamUrl(song, activeSettings);
+    const isHiddenBg = typeof document !== 'undefined' && document.hidden;
+    const canPlaySynchronously =
+      Boolean(initialSrc.url) && (!needsStreamEnrichment(song) || isHiddenBg);
 
-    const srcInfo = getEffectiveStreamUrl(resolvedSong, settings);
-    const audio = audioRef.current;
-    if (!audio) return;
-
-    if (!srcInfo.url) {
-      scheduleRetryAndNext(resolvedSong, attemptId);
-      return;
-    }
-
-    try {
-      if (audio.src !== srcInfo.url) {
-        audio.src = srcInfo.url;
-        audio.load();
+    const playResolvedSongSync = (resolvedSong, srcUrl) => {
+      const audio = audioRef.current;
+      if (!audio) return Promise.resolve();
+      if (!srcUrl) {
+        scheduleRetryAndNext(resolvedSong, attemptId);
+        return Promise.resolve();
       }
-      await audio.play();
-      if (attemptId !== playbackAttemptIdRef.current) return;
-      trackStartedPlayingRef.current = true;
-      consecutiveFailCountRef.current = 0;
-      clearPlaybackRetryTimers();
-      setPlaybackError('');
-      setIsPlaying(true);
-      setIsBuffering(false);
-    } catch {
-      if (attemptId !== playbackAttemptIdRef.current) return;
-      scheduleRetryAndNext(resolvedSong, attemptId);
+      try {
+        if (audio.src !== srcUrl) {
+          audio.src = srcUrl;
+        }
+        const playPromise = audio.play();
+        return Promise.resolve(playPromise)
+          .then(() => {
+            if (attemptId !== playbackAttemptIdRef.current) return;
+            trackStartedPlayingRef.current = true;
+            consecutiveFailCountRef.current = 0;
+            clearPlaybackRetryTimers();
+            setPlaybackError('');
+            setIsPlaying(true);
+            setIsBuffering(false);
+            syncMediaSessionPositionState(audio);
+          })
+          .catch(() => {
+            if (attemptId !== playbackAttemptIdRef.current) return;
+            scheduleRetryAndNext(resolvedSong, attemptId);
+          });
+      } catch {
+        if (attemptId === playbackAttemptIdRef.current) {
+          scheduleRetryAndNext(resolvedSong, attemptId);
+        }
+        return Promise.resolve();
+      }
+    };
+
+    if (canPlaySynchronously) {
+      return playResolvedSongSync(song, initialSrc.url);
     }
+
+    return enrichMissingStreamIfNeeded(song).then((resolvedSong) => {
+      if (attemptId !== playbackAttemptIdRef.current) return;
+      const srcInfo = getEffectiveStreamUrl(resolvedSong, settingsRef.current || settings);
+      return playResolvedSongSync(resolvedSong, srcInfo.url);
+    });
   }, [clearPlaybackRetryTimers, enrichMissingStreamIfNeeded, scheduleRetryAndNext, settings]);
 
   const fetchAndAppendRadioTracks = useCallback(
     async (seedSong, baseQueue = [], reqId = null) => {
       if (!seedSong) return [];
       const activeQueue = Array.isArray(baseQueue) && baseQueue.length > 0 ? baseQueue : queueRef.current;
-      const excludeIds = activeQueue.map((t) => t?.id).filter(Boolean);
-      const excludeTitles = activeQueue.map((t) => t?.title).filter(Boolean);
+      const extraIds = radioExcludeIdsRef.current || [];
+      const extraTitles = radioExcludeTitlesRef.current || [];
+      const excludeIds = Array.from(
+        new Set([...activeQueue.map((t) => t?.id).filter(Boolean), ...extraIds])
+      );
+      const excludeTitles = Array.from(
+        new Set([...activeQueue.map((t) => t?.title).filter(Boolean), ...extraTitles])
+      );
       const prefLangs =
         (Array.isArray(userProfile?.preferredLanguages) && userProfile.preferredLanguages.length > 0
           ? userProfile.preferredLanguages
@@ -480,10 +589,18 @@ export function MusicPlayerProvider({ children }) {
       if (reqId !== null && reqId !== radioRequestIdRef.current) return [];
       if (!Array.isArray(incoming) || incoming.length === 0) return [];
 
+      const blockedIdSet = new Set(extraIds.map((idVal) => String(idVal)));
+      const blockedTitleSet = new Set(
+        extraTitles.map((t) => getNormalizedTitleKey({ title: t })).filter(Boolean)
+      );
+
       let addedTracks = [];
       setQueue((prev) => {
-        const seenIds = new Set(prev.map((t) => String(t?.id || '')));
-        const seenTitles = new Set(prev.map((t) => getNormalizedTitleKey(t)).filter(Boolean));
+        const seenIds = new Set([...prev.map((t) => String(t?.id || '')), ...blockedIdSet]);
+        const seenTitles = new Set([
+          ...prev.map((t) => getNormalizedTitleKey(t)).filter(Boolean),
+          ...blockedTitleSet,
+        ]);
         const uniqueIncoming = incoming.filter((t) => {
           if (!t?.id || seenIds.has(String(t.id))) return false;
           const tk = getNormalizedTitleKey(t);
@@ -517,17 +634,58 @@ export function MusicPlayerProvider({ children }) {
 
       if (!shouldUseRadio) {
         radioRequestIdRef.current += 1;
+        preQueueLengthRef.current = 0;
+        radioExcludeIdsRef.current = [];
+        radioExcludeTitlesRef.current = [];
         const idx = newQueue.findIndex((t) => t.id === song.id);
+        const safeIdx = idx >= 0 ? idx : 0;
+        queueRef.current = newQueue;
+        queueIndexRef.current = safeIdx;
         setQueue(newQueue);
-        setQueueIndex(idx >= 0 ? idx : 0);
+        setQueueIndex(safeIdx);
         await startTrackInAudio(song);
         return;
       }
 
       const reqId = ++radioRequestIdRef.current;
-      const initialQueue = [song];
+      const rawPreQueue = Array.isArray(options?.preQueue) ? options.preQueue : [];
+      const seenPreIds = new Set([String(song.id)]);
+      const seenPreTitles = new Set([getNormalizedTitleKey(song)].filter(Boolean));
+      const cleanPreQueue = [];
+      for (const item of rawPreQueue) {
+        if (!item?.id || seenPreIds.has(String(item.id))) continue;
+        const tk = getNormalizedTitleKey(item);
+        if (tk && seenPreTitles.has(tk)) continue;
+        seenPreIds.add(String(item.id));
+        if (tk) seenPreTitles.add(tk);
+        cleanPreQueue.push(item);
+        if (cleanPreQueue.length >= 6) break;
+      }
+
+      const extraExcludes = Array.isArray(options?.excludeFromRadio) ? options.excludeFromRadio : [];
+      radioExcludeIdsRef.current = Array.from(
+        new Set(
+          [...extraExcludes, ...cleanPreQueue, song]
+            .map((t) => t?.id)
+            .filter(Boolean)
+            .map((v) => String(v))
+        )
+      ).slice(0, 60);
+      radioExcludeTitlesRef.current = Array.from(
+        new Set(
+          [...extraExcludes, ...cleanPreQueue, song]
+            .map((t) => t?.title)
+            .filter(Boolean)
+        )
+      ).slice(0, 60);
+
+      preQueueLengthRef.current = cleanPreQueue.length;
+      const initialQueue = [...cleanPreQueue, song];
+      const targetIdx = cleanPreQueue.length;
+      queueRef.current = initialQueue;
+      queueIndexRef.current = targetIdx;
       setQueue(initialQueue);
-      setQueueIndex(0);
+      setQueueIndex(targetIdx);
       await startTrackInAudio(song);
       fetchAndAppendRadioTracks(song, initialQueue, reqId);
     },
@@ -546,6 +704,10 @@ export function MusicPlayerProvider({ children }) {
   const playAlbumOrPlaylist = useCallback(
     async (tracks = [], { startIndex = 0, shuffleStart = false, playlistMeta = null } = {}) => {
       if (!Array.isArray(tracks) || tracks.length === 0) return;
+      radioRequestIdRef.current += 1;
+      preQueueLengthRef.current = 0;
+      radioExcludeIdsRef.current = [];
+      radioExcludeTitlesRef.current = [];
       if (playlistMeta?.id) {
         recordRecentPlaylist(playlistMeta);
       }
@@ -554,6 +716,8 @@ export function MusicPlayerProvider({ children }) {
         : [...tracks];
       if (shuffleStart) setShuffle(true);
       const targetIdx = Math.min(Math.max(0, startIndex), list.length - 1);
+      queueRef.current = list;
+      queueIndexRef.current = targetIdx;
       setQueue(list);
       setQueueIndex(targetIdx);
       await startTrackInAudio(list[targetIdx]);
@@ -574,6 +738,9 @@ export function MusicPlayerProvider({ children }) {
 
   const removeFromQueue = useCallback(
     (index) => {
+      if (index >= 0 && index < preQueueLengthRef.current) {
+        preQueueLengthRef.current = Math.max(0, preQueueLengthRef.current - 1);
+      }
       setQueue((prev) => {
         if (index < 0 || index >= prev.length) return prev;
         const next = prev.filter((_, i) => i !== index);
@@ -710,6 +877,15 @@ export function MusicPlayerProvider({ children }) {
       audioRef.current.pause();
       audioRef.current.removeAttribute('src');
     }
+    if (preloadAudioRef.current) {
+      preloadAudioRef.current.removeAttribute('src');
+    }
+    radioRequestIdRef.current += 1;
+    preQueueLengthRef.current = 0;
+    radioExcludeIdsRef.current = [];
+    radioExcludeTitlesRef.current = [];
+    queueRef.current = [];
+    queueIndexRef.current = -1;
     setQueue([]);
     setQueueIndex(-1);
     setIsPlaying(false);
@@ -720,58 +896,69 @@ export function MusicPlayerProvider({ children }) {
     setIsExpanded(false);
   }, [clearPlaybackRetryTimers, setIsExpanded]);
 
-  const playNext = useCallback(async ({ forceAdvance = false } = {}) => {
+  const playNext = useCallback(({ forceAdvance = false } = {}) => {
     const q = queueRef.current;
     const idx = queueIndexRef.current;
-    if (q.length === 0) return;
-    if (!forceAdvance && repeatMode === 'one' && currentTrack) {
+    if (q.length === 0) return Promise.resolve();
+    const activeRepeat = repeatModeRef.current;
+    const activeShuffle = shuffleRef.current;
+    const activeTrack = currentTrackRef.current;
+
+    if (!forceAdvance && activeRepeat === 'one' && activeTrack) {
       if (audioRef.current) {
         audioRef.current.currentTime = 0;
-        await audioRef.current.play().catch(() => {});
         setIsPlaying(true);
+        return audioRef.current.play().catch(() => {});
       }
-      return;
+      return Promise.resolve();
     }
 
     let nextIdx = idx + 1;
-    if (shuffle && q.length > 1) {
+    const preQueueCount = preQueueLengthRef.current || 0;
+    const minActiveIdx = preQueueCount > 0 ? Math.min(preQueueCount, q.length) : 0;
+    if (activeShuffle && q.length - minActiveIdx > 1) {
       do {
-        nextIdx = Math.floor(Math.random() * q.length);
+        nextIdx = minActiveIdx + Math.floor(Math.random() * (q.length - minActiveIdx));
       } while (nextIdx === idx);
     } else if (nextIdx >= q.length) {
-      if (repeatMode === 'all' && q.length > 0 && !forceAdvance) {
-        nextIdx = 0;
+      if (activeRepeat === 'all' && q.length > 0 && !forceAdvance) {
+        nextIdx = preQueueCount > 0 && preQueueCount < q.length ? preQueueCount : 0;
       } else {
-        // Endless radio fallback: never stop playing when a playlist or queue finishes
-        const seed = q[q.length - 1] || currentTrack;
-        if (seed) {
-          setIsBuffering(true);
-          const reqId = radioRequestIdRef.current;
-          const appended = await fetchAndAppendRadioTracks(seed, q, reqId);
-          if (appended.length > 0) {
-            setQueueIndex(q.length);
-            await startTrackInAudio(appended[0]);
-            return;
+        // Endless radio fallback: fetch more tracks only if prefetcher has not buffered them yet
+        return (async () => {
+          const seed = q[q.length - 1] || activeTrack;
+          if (seed) {
+            setIsBuffering(true);
+            const reqId = radioRequestIdRef.current;
+            const appended = await fetchAndAppendRadioTracks(seed, q, reqId);
+            if (appended.length > 0) {
+              queueIndexRef.current = q.length;
+              setQueueIndex(q.length);
+              await startTrackInAudio(appended[0]);
+              return;
+            }
           }
-        }
-        if (q.length > 1) {
-          nextIdx = 0;
-        } else {
-          setIsBuffering(false);
-          setIsPlaying(false);
-          return;
-        }
+          if (q.length > 1) {
+            queueIndexRef.current = 0;
+            setQueueIndex(0);
+            await startTrackInAudio(q[0]);
+          } else {
+            setIsBuffering(false);
+            setIsPlaying(false);
+          }
+        })();
       }
     }
 
+    queueIndexRef.current = nextIdx;
     setQueueIndex(nextIdx);
-    await startTrackInAudio(q[nextIdx]);
-  }, [repeatMode, shuffle, currentTrack, startTrackInAudio, fetchAndAppendRadioTracks]);
+    return startTrackInAudio(q[nextIdx]);
+  }, [startTrackInAudio, fetchAndAppendRadioTracks]);
 
   // Proactively prefetch next algorithmic radio tracks when nearing the end of any queue/playlist
   useEffect(() => {
     if (!uid || !isPlaying || queue.length === 0 || repeatMode === 'one') return;
-    if (queueIndex < queue.length - 2) return;
+    if (queueIndex < queue.length - 3) return;
     if (endlessPrefetchingRef.current) return;
 
     endlessPrefetchingRef.current = true;
@@ -782,20 +969,72 @@ export function MusicPlayerProvider({ children }) {
     });
   }, [uid, isPlaying, queue, queueIndex, repeatMode, currentTrack, fetchAndAppendRadioTracks]);
 
+  // Pre-resolve stream URLs and pre-warm HTTP audio cache for the next 1-2 tracks while current audio plays
+  useEffect(() => {
+    if (!isPlaying || queue.length === 0) return undefined;
+
+    const candidates = [];
+    for (let offset = 1; offset <= 2; offset += 1) {
+      let targetIdx = queueIndex + offset;
+      if (targetIdx >= queue.length) {
+        if (repeatMode === 'all' && queue.length > 0) {
+          targetIdx = targetIdx % queue.length;
+        } else {
+          break;
+        }
+      }
+      if (targetIdx !== queueIndex && queue[targetIdx]) {
+        candidates.push(queue[targetIdx]);
+      }
+    }
+
+    if (candidates.length === 0) return undefined;
+    if (preEnrichedIdsRef.current.size > 250) {
+      preEnrichedIdsRef.current.clear();
+    }
+
+    let active = true;
+    (async () => {
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (!active) return;
+        const candidate = candidates[i];
+        let readySong = candidate;
+        if (needsStreamEnrichment(candidate) && !preEnrichedIdsRef.current.has(candidate.id)) {
+          preEnrichedIdsRef.current.add(candidate.id);
+          readySong = await enrichMissingStreamIfNeeded(candidate);
+        }
+        if (!active) return;
+        if (i === 0 && preloadAudioRef.current) {
+          const nextUrl = getEffectiveStreamUrl(readySong, settingsRef.current || settings).url;
+          if (nextUrl && preloadAudioRef.current.src !== nextUrl) {
+            preloadAudioRef.current.src = nextUrl;
+          }
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [isPlaying, queue, queueIndex, repeatMode, settings, enrichMissingStreamIfNeeded]);
+
   useEffect(() => {
     playNextRef.current = playNext;
   }, [playNext]);
 
   const playPrevious = useCallback(async () => {
-    if (queue.length === 0) return;
+    const q = queueRef.current;
+    const idx = queueIndexRef.current;
+    if (q.length === 0) return;
     if (audioRef.current && audioRef.current.currentTime > 3) {
       audioRef.current.currentTime = 0;
       return;
     }
-    const prevIdx = queueIndex - 1 < 0 ? (repeatMode === 'all' ? queue.length - 1 : 0) : queueIndex - 1;
+    const prevIdx = idx - 1 < 0 ? (repeatModeRef.current === 'all' ? q.length - 1 : 0) : idx - 1;
+    queueIndexRef.current = prevIdx;
     setQueueIndex(prevIdx);
-    await startTrackInAudio(queue[prevIdx]);
-  }, [queue, queueIndex, repeatMode, startTrackInAudio]);
+    await startTrackInAudio(q[prevIdx]);
+  }, [startTrackInAudio]);
 
   const togglePlayPause = useCallback(async () => {
     const audio = audioRef.current;
@@ -831,6 +1070,7 @@ export function MusicPlayerProvider({ children }) {
     const clamped = Math.max(0, Math.min(sec, audio.duration || duration || sec));
     audio.currentTime = clamped;
     setCurrentTime(clamped);
+    syncMediaSessionPositionState(audio);
   }, [duration]);
 
   const setVolume = useCallback((val) => {
@@ -869,23 +1109,32 @@ export function MusicPlayerProvider({ children }) {
     return () => clearInterval(interval);
   }, [sleepTimerRemainingSec > 0]);
 
-  // Track active audio time + log validated listening event for Recently Played & Weekly Top 20
+  // Track active audio time + log validated listening event + attach single-mount <audio> listeners
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio) return;
+    if (!audio) return undefined;
 
     const onTimeUpdate = () => {
-      setCurrentTime(audio.currentTime || 0);
+      const now = audio.currentTime || 0;
+      setCurrentTime(now);
       if (!audio.paused) {
         listenedSecondsRef.current += 0.25;
+        const ts = Date.now();
+        if (ts - lastMediaPosSyncRef.current >= 5000) {
+          lastMediaPosSyncRef.current = ts;
+          syncMediaSessionPositionState(audio);
+        }
       }
+      const activeTrack = currentTrackRef.current;
+      const activeSource = effectiveSourceRef.current;
+      const activeUid = uidRef.current;
       if (
-        currentTrack &&
-        playLoggedForSessionRef.current !== currentTrack.id &&
-        listenedSecondsRef.current >= (effectiveSource.isPreview ? 8 : 12)
+        activeTrack &&
+        playLoggedForSessionRef.current !== activeTrack.id &&
+        listenedSecondsRef.current >= (activeSource?.isPreview ? 8 : 12)
       ) {
-        playLoggedForSessionRef.current = currentTrack.id;
-        recordRecentlyPlayedLocalAndFirestore(uid, currentTrack).then((updatedRecent) => {
+        playLoggedForSessionRef.current = activeTrack.id;
+        recordRecentlyPlayedLocalAndFirestore(activeUid, activeTrack).then((updatedRecent) => {
           if (Array.isArray(updatedRecent) && updatedRecent.length > 0) {
             setRecentlyPlayed(updatedRecent);
           }
@@ -894,8 +1143,8 @@ export function MusicPlayerProvider({ children }) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            userId: uid,
-            song: currentTrack,
+            userId: activeUid,
+            song: activeTrack,
             listenedSeconds: Math.round(listenedSecondsRef.current),
           }),
         }).catch(() => {});
@@ -905,13 +1154,14 @@ export function MusicPlayerProvider({ children }) {
     const onLoadedMeta = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
+        syncMediaSessionPositionState(audio);
       }
       setIsBuffering(false);
     };
 
     const onEnded = () => {
-      // Never stop playback when a song or playlist finishes — always advance to next/algorithmic track
-      playNext();
+      // Advance synchronously inside the ended tick so mobile OS background audio locks never drop
+      playNextRef.current?.();
     };
 
     const onWaiting = () => setIsBuffering(true);
@@ -923,12 +1173,14 @@ export function MusicPlayerProvider({ children }) {
       setPlaybackError('');
       setIsBuffering(false);
       setIsPlaying(true);
+      syncMediaSessionPositionState(audio);
     };
     const onError = () => {
       // Ignore error fired when src is intentionally cleared on logout/clearQueue
       if (!audio.getAttribute('src')) return;
-      if (currentTrack) {
-        scheduleRetryAndNext(currentTrack, playbackAttemptIdRef.current);
+      const activeTrack = currentTrackRef.current;
+      if (activeTrack) {
+        scheduleRetryAndNextRef.current?.(activeTrack, playbackAttemptIdRef.current);
       } else {
         setIsPlaying(false);
         setIsBuffering(false);
@@ -953,23 +1205,58 @@ export function MusicPlayerProvider({ children }) {
       audio.removeEventListener('playing', onPlaying);
       audio.removeEventListener('error', onError);
     };
-  }, [currentTrack, effectiveSource.isPreview, playNext, repeatMode, settings.autoplayQueue, uid, clearPlaybackRetryTimers, scheduleRetryAndNext]);
+  }, [clearPlaybackRetryTimers]);
 
-  // Browser Media Session API integration (lock-screen / desktop media keys)
+  // Browser Media Session API integration (lock-screen / Bluetooth / desktop media keys)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    if (currentTrack) {
+      syncMediaSessionMetadata(currentTrack);
+    }
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : currentTrack ? 'paused' : 'none';
+    } catch {
+      // Ignore unsupported playbackState environments
+    }
+  }, [currentTrack, isPlaying]);
+
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentTrack) return;
     try {
-      navigator.mediaSession.metadata = new window.MediaMetadata({
-        title: currentTrack.title || 'Unknown Track',
-        artist: currentTrack.primaryArtistsText || 'GaneshSpace Music',
-        album: currentTrack.albumName || 'GaneshSpace',
-        artwork: currentTrack.image
-          ? [{ src: currentTrack.image, sizes: '512x512', type: 'image/jpeg' }]
-          : [],
+      navigator.mediaSession.setActionHandler('play', async () => {
+        const audio = audioRef.current;
+        if (!audio || !audio.src) {
+          await startTrackInAudio(currentTrackRef.current);
+          return;
+        }
+        try {
+          await audio.play();
+          trackStartedPlayingRef.current = true;
+          consecutiveFailCountRef.current = 0;
+          clearPlaybackRetryTimers();
+          setPlaybackError('');
+          setIsPlaying(true);
+          syncMediaSessionPositionState(audio);
+        } catch {
+          const attemptId = ++playbackAttemptIdRef.current;
+          scheduleRetryAndNextRef.current?.(currentTrackRef.current, attemptId);
+        }
       });
-      navigator.mediaSession.setActionHandler('play', togglePlayPause);
-      navigator.mediaSession.setActionHandler('pause', togglePlayPause);
-      navigator.mediaSession.setActionHandler('nexttrack', playNext);
+      navigator.mediaSession.setActionHandler('pause', () => {
+        clearPlaybackRetryTimers();
+        playbackAttemptIdRef.current += 1;
+        if (audioRef.current) audioRef.current.pause();
+        setIsPlaying(false);
+        setIsBuffering(false);
+      });
+      navigator.mediaSession.setActionHandler('stop', () => {
+        clearPlaybackRetryTimers();
+        playbackAttemptIdRef.current += 1;
+        if (audioRef.current) audioRef.current.pause();
+        setIsPlaying(false);
+        setIsBuffering(false);
+      });
+      navigator.mediaSession.setActionHandler('nexttrack', () => playNextRef.current?.());
       navigator.mediaSession.setActionHandler('previoustrack', playPrevious);
       navigator.mediaSession.setActionHandler('seekto', (details) => {
         if (typeof details.seekTime === 'number') seekTo(details.seekTime);
@@ -977,7 +1264,7 @@ export function MusicPlayerProvider({ children }) {
     } catch {
       // Ignore unsupported handlers
     }
-  }, [currentTrack, playNext, playPrevious, seekTo, togglePlayPause]);
+  }, [currentTrack, playPrevious, seekTo, startTrackInAudio, clearPlaybackRetryTimers]);
 
   // Library actions
   const handleToggleFavorite = useCallback(
@@ -1132,8 +1419,9 @@ export function MusicPlayerProvider({ children }) {
   return (
     <MusicPlayerContext.Provider value={value}>
       {children}
-      {/* Single persistent HTML5 Audio element shared across the entire GaneshSpace app */}
-      <audio ref={audioRef} preload="metadata" className="hidden" />
+      {/* Single persistent HTML5 Audio element shared across the entire GaneshSpace app + standby preloader */}
+      <audio ref={audioRef} preload="auto" playsInline className="hidden" />
+      <audio ref={preloadAudioRef} preload="auto" muted playsInline className="hidden" aria-hidden="true" />
     </MusicPlayerContext.Provider>
   );
 }

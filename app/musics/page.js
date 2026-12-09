@@ -15,18 +15,23 @@ import {
   Shuffle,
   AlertCircle,
   RefreshCw,
+  Download,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useMusicPlayer } from '../context/MusicPlayerContext';
+import { usePwaInstall } from '../context/PwaInstallContext';
 import { SUPPORTED_LANGUAGES, MOOD_DISCOVERY_ITEMS } from '../types/music';
 import AuthGuard from '../components/auth/AuthGuard';
 import MusicNavbar from '../components/music/MusicNavbar';
 import BrandLogo from '../components/music/BrandLogo';
 import CookieConsentBanner from '../components/auth/CookieConsentBanner';
+import PushNotificationPrompt from '../components/auth/PushNotificationPrompt';
 import SongCard from '../components/music/cards/SongCard';
 import AlbumCard from '../components/music/cards/AlbumCard';
 import ArtistCircleCard from '../components/music/cards/ArtistCircleCard';
 import MusicSection from '../components/music/sections/MusicSection';
+import ContinueListeningSection from '../components/music/sections/ContinueListeningSection';
+import DailyMixCarousel from '../components/music/sections/DailyMixCarousel';
 import YouMayLikeSection from '../components/music/sections/YouMayLikeSection';
 import {
   MusicArtistRowSkeleton,
@@ -35,7 +40,7 @@ import {
 } from '../components/music/sections/MusicSkeletons';
 
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
-const HOME_CACHE_STORAGE_KEY = 'gs_musics_home_cache_v1';
+const HOME_CACHE_STORAGE_KEY = 'gs_musics_home_cache_v2';
 const getRecCacheStorageKey = (uid) => `gs_musics_rec_cache_v1_${uid || 'anon'}`;
 const getUiStateStorageKey = (uid) => `gs_musics_ui_state_v1_${uid || 'anon'}`;
 
@@ -157,13 +162,19 @@ function MusicsHomeContent() {
     favorites,
     playlists,
     smartPlaylists,
+    followedArtists,
     playAlbumOrPlaylist,
   } = useMusicPlayer();
+  const { isInstalled, promptInstall } = usePwaInstall();
 
   const [selectedLang, setSelectedLang] = useState(settings.preferredLanguage || 'hindi');
   const [homeData, setHomeData] = useState(null);
+  const [fixedWeeklySongs, setFixedWeeklySongs] = useState([]);
+  const [fixedPopularArtists, setFixedPopularArtists] = useState([]);
+  const [dailyMixSeedSongs, setDailyMixSeedSongs] = useState([]);
   const [recommendedForYou, setRecommendedForYou] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [langLoading, setLangLoading] = useState(false);
   const [error, setError] = useState('');
   const [langReady, setLangReady] = useState(false);
 
@@ -202,6 +213,15 @@ function MusicsHomeContent() {
     const cachedHome = getCachedHomeFeed(cacheKey);
     if (cachedHome) {
       setHomeData(cachedHome);
+      if (Array.isArray(cachedHome.mostPlayedWeekly) && cachedHome.mostPlayedWeekly.length > 0) {
+        setFixedWeeklySongs(cachedHome.mostPlayedWeekly);
+      }
+      if (Array.isArray(cachedHome.popularArtists) && cachedHome.popularArtists.length > 0) {
+        setFixedPopularArtists(cachedHome.popularArtists);
+      }
+      if (Array.isArray(cachedHome.trendingSongs) && cachedHome.trendingSongs.length > 0) {
+        setDailyMixSeedSongs(cachedHome.trendingSongs);
+      }
       if (cachedHome.sectionMeta) {
         setSectionPaging(cachedHome.sectionMeta);
       }
@@ -273,6 +293,15 @@ function MusicsHomeContent() {
         const cached = getCachedHomeFeed(cacheKey);
         if (cached) {
           setHomeData(cached);
+          setFixedWeeklySongs((prev) =>
+            prev.length > 0 ? prev : cached.mostPlayedWeekly || []
+          );
+          setFixedPopularArtists((prev) =>
+            prev.length > 0 ? prev : cached.popularArtists || []
+          );
+          setDailyMixSeedSongs((prev) =>
+            prev.length > 0 ? prev : cached.trendingSongs || []
+          );
           setSectionPaging(
             cached.sectionMeta || {
               trending: { page: 1, hasMore: true, loadingMore: false },
@@ -282,11 +311,14 @@ function MusicsHomeContent() {
           );
           setError('');
           setLoading(false);
+          setLangLoading(false);
           return;
         }
       }
 
-      setLoading(true);
+      const isInitialLoad = !homeDataRef.current;
+      if (isInitialLoad) setLoading(true);
+      else setLangLoading(true);
       setError('');
       sectionFetchingRef.current = { trending: false, new_releases: false, popular_artists: false };
       try {
@@ -307,11 +339,15 @@ function MusicsHomeContent() {
         const payloadWithMeta = { ...data, sectionMeta: initialMeta };
         setCachedHomeFeed(cacheKey, payloadWithMeta);
         setHomeData(payloadWithMeta);
+        setFixedWeeklySongs((prev) => (prev.length > 0 ? prev : data.mostPlayedWeekly || []));
+        setFixedPopularArtists((prev) => (prev.length > 0 ? prev : data.popularArtists || []));
+        setDailyMixSeedSongs((prev) => (prev.length > 0 ? prev : data.trendingSongs || []));
         setSectionPaging(initialMeta);
       } catch (err) {
         setError(err?.message || 'Unable to connect to music providers.');
       } finally {
         setLoading(false);
+        setLangLoading(false);
       }
     },
     [selectedLang, settings.artworkSource]
@@ -330,6 +366,10 @@ function MusicsHomeContent() {
       }));
 
       const artworkSource = settings.artworkSource || 'jiosaavn';
+      const queryLang =
+        sectionKey === 'popular_artists'
+          ? (settings.preferredLanguage || userProfile?.preferredLanguage || 'hindi').toLowerCase()
+          : selectedLang;
       const cacheKey = `${selectedLang}::${artworkSource}`;
       const fieldMap = {
         trending: 'trendingSongs',
@@ -343,7 +383,12 @@ function MusicsHomeContent() {
         let freshItems = [];
         let serverHasMore = false;
         const currentSnapshot = homeDataRef.current || {};
-        const existingList = Array.isArray(currentSnapshot[fieldName]) ? currentSnapshot[fieldName] : [];
+        const existingList =
+          sectionKey === 'popular_artists' && fixedPopularArtists.length > 0
+            ? fixedPopularArtists
+            : Array.isArray(currentSnapshot[fieldName])
+              ? currentSnapshot[fieldName]
+              : [];
         const existingIds = new Set(existingList.map((x) => String(x?.id || '')));
 
         // Try up to 2 consecutive pages if a page happens to return only already-seen items
@@ -351,7 +396,7 @@ function MusicsHomeContent() {
           const res = await fetch(
             `/api/music/home/more?section=${encodeURIComponent(
               sectionKey
-            )}&language=${encodeURIComponent(selectedLang)}&page=${nextPage}&limit=16&artworkSource=${encodeURIComponent(
+            )}&language=${encodeURIComponent(queryLang)}&page=${nextPage}&limit=16&artworkSource=${encodeURIComponent(
               artworkSource
             )}`
           );
@@ -372,6 +417,13 @@ function MusicsHomeContent() {
           hasMore: serverHasMore && freshItems.length > 0,
           loadingMore: false,
         };
+
+        if (sectionKey === 'popular_artists' && freshItems.length > 0) {
+          setFixedPopularArtists((prev) => {
+            const seen = new Set(prev.map((x) => String(x?.id || '')));
+            return [...prev, ...freshItems.filter((x) => !seen.has(String(x.id)))];
+          });
+        }
 
         setHomeData((prev) => {
           if (!prev) return prev;
@@ -403,7 +455,7 @@ function MusicsHomeContent() {
         sectionFetchingRef.current[sectionKey] = false;
       }
     },
-    [loading, sectionPaging, selectedLang, settings.artworkSource]
+    [loading, sectionPaging, selectedLang, settings.artworkSource, settings.preferredLanguage, userProfile?.preferredLanguage, fixedPopularArtists]
   );
 
   useEffect(() => {
@@ -459,20 +511,21 @@ function MusicsHomeContent() {
   const [tagline, setTagline] = useState(HOME_TAGLINES[0]);
   useEffect(() => {
     setTagline(HOME_TAGLINES[Math.floor(Math.random() * HOME_TAGLINES.length)]);
-  }, [selectedLang]);
+  }, []);
 
-  const selectedLangLabel =
-    SUPPORTED_LANGUAGES.find((l) => l.id === selectedLang)?.label || 'Indian';
+  const primaryLang = (settings.preferredLanguage || userProfile?.preferredLanguage || 'hindi').toLowerCase();
+  const primaryLangLabel =
+    SUPPORTED_LANGUAGES.find((l) => l.id === primaryLang)?.label || 'Indian';
 
   const trendingSongs = homeData?.trendingSongs || [];
-  const mostPlayedWeekly = homeData?.mostPlayedWeekly || [];
+  const mostPlayedWeekly = fixedWeeklySongs.length > 0 ? fixedWeeklySongs : (homeData?.mostPlayedWeekly || []);
   const newReleases = homeData?.newReleases || [];
-  const popularArtists = homeData?.popularArtists || [];
+  const popularArtists = fixedPopularArtists.length > 0 ? fixedPopularArtists : (homeData?.popularArtists || []);
   const recommendedPlaylists = homeData?.recommendedPlaylists || [];
 
   return (
     <div
-      className="min-h-screen text-white pb-36 md:pb-24 overflow-x-hidden"
+      className="min-h-screen text-white pb-36 md:pb-24 overflow-x-clip"
       style={{
         background: 'linear-gradient(180deg, #163326 0%, #121212 360px, #121212 100%)',
       }}
@@ -480,66 +533,35 @@ function MusicsHomeContent() {
       <MusicNavbar />
 
       <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-5 sm:pt-7 space-y-9 sm:space-y-10">
-        {/* A. GREETING & CONCEPT DAILY MIX CARD */}
+        {/* A. GREETING & DAILY MIX CAROUSEL (Column on Mobile, Side-by-Side Row on Desktop) */}
         <section className="space-y-5">
-          <div className="space-y-1">
-            {homeData?.fallbackUsed && (
-              <span className="inline-block mb-1 px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
-                iTunes Fallback Active
-              </span>
-            )}
-            <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white flex items-center gap-2.5 flex-wrap">
-              <span>{firstName ? `${greeting}, ${firstName}` : greeting}</span>
-              <Heart size={26} className="text-[#1ed760] fill-[#1ed760] shrink-0" aria-hidden="true" />
-            </h1>
-            <p className="text-xs sm:text-sm text-neutral-300">{tagline}</p>
-          </div>
-
-          <div className="rounded-2xl bg-gradient-to-br from-[#123828] via-[#0e2a1e] to-[#0a1d15] border border-[#1ed760]/20 p-5 sm:p-6 shadow-xl flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="space-y-1.5">
-              <span className="inline-block px-2.5 py-0.5 rounded-md bg-[#1ed760]/15 text-[#1ed760] text-[10px] font-black uppercase tracking-wider">
-                Your Daily Mix
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-                Top 20 {selectedLangLabel} Hits
-              </h2>
-              <p className="text-xs sm:text-sm text-neutral-300">
-                Trending across {selectedLangLabel.toLowerCase()} music today.
-              </p>
+          <div className="grid grid-cols-1 lg:grid-cols-12 lg:items-center gap-5 lg:gap-8">
+            <div className="lg:col-span-5 space-y-1.5 min-w-0">
+              {homeData?.fallbackUsed && (
+                <span className="inline-block mb-1 px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
+                  iTunes Fallback Active
+                </span>
+              )}
+              <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white flex items-center gap-2.5 flex-wrap">
+                <span>{firstName ? `${greeting}, ${firstName}` : greeting}</span>
+                <Heart size={26} className="text-[#1ed760] fill-[#1ed760] shrink-0" aria-hidden="true" />
+              </h1>
+              <p className="text-xs sm:text-sm text-neutral-300">{tagline}</p>
             </div>
 
-            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-1">
-              <div className="flex items-center gap-2.5">
-                {trendingSongs.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => playAlbumOrPlaylist(trendingSongs)}
-                    className="px-5 py-2.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg transition active:scale-95 cursor-pointer"
-                  >
-                    <Play size={16} fill="currentColor" />
-                    <span>Play Mix</span>
-                  </button>
-                )}
-
-                <Link
-                  href="/musics/library"
-                  className="px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-xs sm:text-sm transition"
-                >
-                  Library
-                </Link>
-              </div>
-
-              {trendingSongs.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => playAlbumOrPlaylist(trendingSongs, { shuffleStart: true })}
-                  className="p-2.5 rounded-full text-neutral-200 hover:text-[#1ed760] hover:bg-white/10 transition cursor-pointer"
-                  title="Shuffle Top 20 Mix"
-                  aria-label="Shuffle Top 20 Mix"
-                >
-                  <Shuffle size={19} />
-                </button>
-              )}
+            <div className="lg:col-span-7 min-w-0">
+              <DailyMixCarousel
+                selectedLang={primaryLang}
+                selectedLangLabel={primaryLangLabel}
+                trendingSongs={dailyMixSeedSongs.length > 0 ? dailyMixSeedSongs : trendingSongs}
+                mostPlayedWeekly={mostPlayedWeekly}
+                favorites={favorites}
+                recentlyPlayed={recentlyPlayed}
+                recommendedForYou={recommendedForYou}
+                followedArtists={followedArtists}
+                userProfile={userProfile}
+                artworkSource={settings.artworkSource || 'jiosaavn'}
+              />
             </div>
           </div>
 
@@ -591,7 +613,7 @@ function MusicsHomeContent() {
           icon=""
           enableExpandToggle
         >
-          {loading ? (
+          {loading || langLoading ? (
             <MusicCarouselSkeleton count={6} />
           ) : (
             recommendedPlaylists.map((pl) => <AlbumCard key={`pl-${pl.id}`} item={pl} kind="playlist" />)
@@ -600,29 +622,20 @@ function MusicsHomeContent() {
 
         {/* B. CONTINUE LISTENING */}
         {recentlyPlayed.length > 0 && (
-          <MusicSection
-            title="Continue Listening"
-            subtitle=""
-            icon=""
-            seeAllHref="/musics/library?tab=recent"
-          >
-            {recentlyPlayed.slice(0, 14).map((song) => (
-              <SongCard key={`cont-${song.id}`} song={song} queueContext={recentlyPlayed} />
-            ))}
-          </MusicSection>
+          <ContinueListeningSection tracks={recentlyPlayed} />
         )}
 
-        {/* C. TRENDING INDIAN MUSIC TODAY */}
+        {/* C. TRENDING TODAY */}
         <MusicSection
           title={`Trending Today`}
           subtitle=""
-          icon={Flame}
+          icon=""
           enableExpandToggle
           onLoadMore={() => loadMoreHomeSection('trending')}
-          hasMore={!loading && sectionPaging.trending.hasMore}
+          hasMore={!loading && !langLoading && sectionPaging.trending.hasMore}
           loadingMore={sectionPaging.trending.loadingMore}
         >
-          {loading ? (
+          {loading || langLoading ? (
             <MusicCarouselSkeleton count={7} />
           ) : trendingSongs.length > 0 ? (
             trendingSongs.map((song, idx) => (
@@ -686,10 +699,10 @@ function MusicsHomeContent() {
           icon=""
           enableExpandToggle
           onLoadMore={() => loadMoreHomeSection('new_releases')}
-          hasMore={!loading && sectionPaging.new_releases.hasMore}
+          hasMore={!loading && !langLoading && sectionPaging.new_releases.hasMore}
           loadingMore={sectionPaging.new_releases.loadingMore}
         >
-          {loading ? (
+          {loading || langLoading ? (
             <MusicCarouselSkeleton count={7} />
           ) : (
             newReleases.map((album) => <AlbumCard key={`new-${album.id}`} item={album} kind="album" />)
@@ -721,38 +734,61 @@ function MusicsHomeContent() {
           )}
         </MusicSection>
 
-        {/* G. MOOD & GENRE DISCOVERY (Editorial Color Tiles) */}
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="text-lg sm:text-xl font-black tracking-tight text-white flex items-center gap-2">
-                Mood &amp; Genre Discovery
-              </h2>
-            </div>
-            <Link href="/musics/search" className="text-xs font-bold text-[#1ed760] hover:underline">
-              Explore →
+        {/* G. MOOD & GENRE DISCOVERY (2-Row Horizontal Scroll + See All / Show Row) */}
+        <MusicSection
+          title="Mood & Genre Discovery"
+          enableExpandToggle
+          rows={2}
+          expandedGridClass="grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3"
+        >
+          {MOOD_DISCOVERY_ITEMS.map((mood) => (
+            <Link
+              key={mood.id}
+              href={`/musics/mood/${encodeURIComponent(mood.id)}?language=${encodeURIComponent(primaryLang)}`}
+              className={`group relative overflow-hidden rounded-xl bg-gradient-to-br ${mood.gradient} border border-white/10 hover:border-white/30 p-4 h-[92px] flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 shadow-md`}
+            >
+              <span className="text-sm sm:text-base font-black text-white block truncate">
+                {mood.label}
+              </span>
+              <span className="text-[11px] text-white/80 line-clamp-2 leading-snug">
+                {mood.subtitle}
+              </span>
             </Link>
-          </div>
+          ))}
+        </MusicSection>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-            {MOOD_DISCOVERY_ITEMS.map((mood) => (
-              <Link
-                key={mood.id}
-                href={`/musics/mood/${encodeURIComponent(mood.id)}?language=${encodeURIComponent(selectedLang)}`}
-                className={`group relative overflow-hidden rounded-xl bg-gradient-to-br ${mood.gradient} border border-white/10 hover:border-white/30 p-4 transition-all duration-200 hover:-translate-y-0.5 shadow-md`}
+        {/* G2. FIND VIA LANGUAGE (Step 1 Language Cards, 2-Row Horizontal Scroll + See All / Show Row) */}
+        <MusicSection
+          title="Find Via Language"
+          subtitle=""
+          enableExpandToggle
+          rows={2}
+          expandedGridClass="grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3"
+        >
+          {SUPPORTED_LANGUAGES.map((lang) => (
+            <Link
+              key={`home-lang-${lang.id}`}
+              href={`/musics/language/${encodeURIComponent(lang.id)}`}
+              style={{ background: lang.cardBg }}
+              className="group relative overflow-hidden rounded-xl p-3.5 h-[88px] flex items-center justify-between gap-2 text-left border border-white/10 hover:border-white/30 transition-all duration-200 hover:-translate-y-0.5 shadow-md"
+            >
+              <div className="flex flex-col min-w-0 z-10">
+                <span className="text-base font-black text-white leading-tight truncate">
+                  {lang.nativeLabel}
+                </span>
+                <span className="text-[11px] font-semibold text-white/75 mt-0.5 truncate">
+                  {lang.label}
+                </span>
+              </div>
+              <span
+                aria-hidden="true"
+                className="text-3xl sm:text-4xl font-black text-white/25 group-hover:text-white/35 transition select-none shrink-0 leading-none"
               >
-                <div className="space-y-1 relative z-10">
-                  <span className="text-sm sm:text-base font-black text-white block">
-                    {mood.label}
-                  </span>
-                  <span className="text-[11px] text-white/80 line-clamp-2 leading-snug">
-                    {mood.subtitle}
-                  </span>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </section>
+                {lang.glyph}
+              </span>
+            </Link>
+          ))}
+        </MusicSection>
 
         {/* RECENT PLAYLISTS YOU'VE LISTENED TO */}
         {recentPlaylists.length > 0 && (
@@ -814,7 +850,137 @@ function MusicsHomeContent() {
         )}
       </main>
 
-      {!loading && Boolean(homeData) && <CookieConsentBanner />}
+      {/* Professional Black & Green Footer */}
+      <footer className="mt-14 border-t border-white/10 bg-[#0b0e0c]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 pb-8 border-b border-white/10">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2.5">
+                <BrandLogo size={34} />
+                <div>
+                  <span className="text-base font-black tracking-tight text-white block">
+                    GaneshSpace <span className="text-[#1ed760]">Music</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-neutral-500">v 2.0.2.4</span>
+                </div>
+              </div>
+              <p className="text-xs text-neutral-400 leading-relaxed max-w-xs">
+                Personalized streaming, lossless artwork matching, synced lyrics, custom playlists,
+                and uninterrupted radio playback across devices.
+              </p>
+              {!isInstalled && (
+                <button
+                  type="button"
+                  onClick={promptInstall}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold transition cursor-pointer"
+                >
+                  <Download size={14} />
+                  <span>Install App</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#1ed760]">
+                Discover
+              </h3>
+              <ul className="space-y-2 text-xs text-neutral-400">
+                <li>
+                  <Link href="/musics" className="hover:text-white transition">
+                    Home Feed
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/musics/search" className="hover:text-white transition">
+                    Explore &amp; Search
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/musics/library" className="hover:text-white transition">
+                    Your Library
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/preferences" className="hover:text-white transition">
+                    Languages &amp; Favorite Artists
+                  </Link>
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#1ed760]">
+                Account
+              </h3>
+              <ul className="space-y-2 text-xs text-neutral-400">
+                <li>
+                  <Link href="/profile" className="hover:text-white transition">
+                    Profile Overview
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/setting" className="hover:text-white transition">
+                    Account &amp; Security Settings
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/musics/library?tab=favorites" className="hover:text-white transition">
+                    Favorite Tracks
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/musics/library?tab=artists" className="hover:text-white transition">
+                    Followed Artists
+                  </Link>
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#1ed760]">
+                Legal &amp; Support
+              </h3>
+              <ul className="space-y-2 text-xs text-neutral-400">
+                <li>
+                  <Link href="/privacy-policy" className="hover:text-white transition">
+                    Privacy Policy
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/data-deletion" className="hover:text-white transition">
+                    User Data Deletion
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/terms" className="hover:text-white transition">
+                    Terms &amp; Conditions
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/contact-us" className="hover:text-white transition">
+                    Contact Us &amp; Feedback
+                  </Link>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-neutral-500">
+            <p>&copy; 2026 GaneshSpace Music. All rights reserved.</p>
+            <div className="flex items-center gap-2 text-neutral-400">
+              <span className="w-2 h-2 rounded-full bg-[#1ed760]" aria-hidden="true" />
+              <span>Continuous playback &amp; per-account sync active</span>
+            </div>
+          </div>
+        </div>
+      </footer>
+
+      {!loading && Boolean(homeData) && (
+        <>
+          <CookieConsentBanner />
+          <PushNotificationPrompt />
+        </>
+      )}
     </div>
   );
 }

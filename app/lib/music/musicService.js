@@ -234,41 +234,80 @@ export async function getTopArtistsForPreferences({ languages = ['hindi'], limit
 }
 
 export async function getMusicHomeFeed({ language = 'hindi', artworkSource = 'jiosaavn' } = {}) {
-  const safeLang = (language || 'hindi').toLowerCase();
+  const safeLang = (language || 'hindi').toLowerCase().trim();
   const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
 
-  return withCache(`music:home:${safeLang}:${safeArt}`, 5 * 60 * 1000, async () => {
+  return withCache(`music:home:v2:${safeLang}:${safeArt}`, 5 * 60 * 1000, async () => {
+    const langSeedArtists = LANGUAGE_ARTIST_QUERIES[safeLang] || [];
     const [providers, saavnModules, popularArtists] = await Promise.all([
       getProvidersStatus(),
       getSaavnHomeModules(safeLang).catch(() => null),
       getPopularIndianArtists().catch(() => []),
     ]);
 
-    let trendingSongs = saavnModules?.trendingSongs || [];
-    let newAlbums = saavnModules?.newAlbums || [];
-    let playlists = saavnModules?.playlists || [];
+    let trendingSongs = [...(saavnModules?.trendingSongs || [])];
+    let newAlbums = [...(saavnModules?.newAlbums || [])];
+    let playlists = [...(saavnModules?.playlists || [])];
 
-    // Language-specific enrichment if JioSaavn launch/trending returned fewer than 20
-    if (trendingSongs.length < 20) {
-      const langSearch = await searchSaavnSongs(`${safeLang} trending songs`, { limit: 20 }).catch(() => ({ results: [] }));
-      for (const s of langSearch.results || []) {
-        if (!trendingSongs.some((t) => t.id === s.id)) {
+    const isMatchingLang = (item) => {
+      const itemLang = String(item?.language || '').trim().toLowerCase();
+      return !itemLang || itemLang === safeLang;
+    };
+
+    // Language-specific enrichment for songs, albums & playlists
+    if (trendingSongs.length < 18) {
+      const songQuery = langSeedArtists[0]
+        ? `${langSeedArtists[0]} ${safeLang}`
+        : `top ${safeLang} songs`;
+      const [langSearch1, langSearch2] = await Promise.all([
+        searchSaavnSongs(`${safeLang} trending songs`, { limit: 20 }).catch(() => ({ results: [] })),
+        searchSaavnSongs(songQuery, { limit: 20 }).catch(() => ({ results: [] })),
+      ]);
+      for (const s of [...(langSearch1.results || []), ...(langSearch2.results || [])]) {
+        if (s?.id && isMatchingLang(s) && !trendingSongs.some((t) => t.id === s.id)) {
           trendingSongs.push(s);
+        }
+      }
+      // If language strict filter left few results (e.g. international language on JioSaavn), use artist-seeded or iTunes fallback
+      if (trendingSongs.length < 10) {
+        const itunesSongs = await searchItunesSongs(
+          langSeedArtists.length ? `${langSeedArtists[0]} ${safeLang}` : `top ${safeLang} hits`,
+          { limit: 20 }
+        ).catch(() => []);
+        for (const s of itunesSongs || []) {
+          if (s?.id && !trendingSongs.some((t) => t.id === s.id)) {
+            trendingSongs.push(s);
+          }
         }
       }
     }
 
-    if (newAlbums.length < 20) {
+    if (newAlbums.length < 18) {
       const albSearch = await searchSaavnAlbums(`new ${safeLang} songs`, { limit: 20 }).catch(() => ({ results: [] }));
       for (const a of albSearch.results || []) {
-        if (!newAlbums.some((x) => x.id === a.id)) newAlbums.push(a);
+        if (a?.id && isMatchingLang(a) && !newAlbums.some((x) => x.id === a.id)) {
+          newAlbums.push(a);
+        }
+      }
+      if (newAlbums.length < 8) {
+        const itunesAlbs = await searchItunesAlbums(
+          langSeedArtists.length ? `${langSeedArtists[0]} ${safeLang}` : `${safeLang} hits`,
+          { limit: 16 }
+        ).catch(() => []);
+        for (const a of itunesAlbs || []) {
+          if (a?.id && !newAlbums.some((x) => x.id === a.id)) {
+            newAlbums.push(a);
+          }
+        }
       }
     }
 
-    if (playlists.length < 20) {
+    if (playlists.length < 18) {
       const plSearch = await searchSaavnPlaylists(`top ${safeLang} hits`, { limit: 20 }).catch(() => ({ results: [] }));
       for (const p of plSearch.results || []) {
-        if (!playlists.some((x) => x.id === p.id)) playlists.push(p);
+        if (p?.id && isMatchingLang(p) && !playlists.some((x) => x.id === p.id)) {
+          playlists.push(p);
+        }
       }
     }
 
@@ -277,8 +316,8 @@ export async function getMusicHomeFeed({ language = 'hindi', artworkSource = 'ji
     if (trendingSongs.length === 0 && newAlbums.length === 0) {
       fallbackUsed = true;
       const [itunesSongs, itunesAlbums] = await Promise.all([
-        searchItunesSongs(`${safeLang} top hits india`, { limit: 20 }),
-        searchItunesAlbums(`${safeLang} bollywood`, { limit: 16 }),
+        searchItunesSongs(`${safeLang} top hits`, { limit: 20 }),
+        searchItunesAlbums(`${safeLang} hits`, { limit: 16 }),
       ]);
       trendingSongs = itunesSongs;
       newAlbums = itunesAlbums;
@@ -678,24 +717,132 @@ export async function getPlaylistDetails(id, { artworkSource = 'jiosaavn' } = {}
 export async function getMoodDiscoveryFeed(moodId, { language = 'hindi', artworkSource = 'jiosaavn' } = {}) {
   const mood = MOOD_DISCOVERY_ITEMS.find((m) => m.id === moodId) || MOOD_DISCOVERY_ITEMS[0];
   const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
-  const query = language && language !== 'all' ? `${mood.label} ${language} songs` : mood.query;
+  const cleanLang = (language || 'hindi').trim().toLowerCase();
 
-  return withCache(`music:mood:${mood.id}:${language}:${safeArt}`, 10 * 60 * 1000, async () => {
-    const [songsRes, playlistsRes] = await Promise.all([
-      searchSaavnSongs(query, { limit: 20 }).catch(() => ({ results: [] })),
-      searchSaavnPlaylists(`${mood.label} ${language}`, { limit: 10 }).catch(() => ({ results: [] })),
-    ]);
+  return withCache(`music:mood:v2:${mood.id}:${cleanLang}:${safeArt}`, 10 * 60 * 1000, async () => {
+    const keywordList = Array.isArray(mood.playlistKeywords) && mood.playlistKeywords.length > 0
+      ? mood.playlistKeywords
+      : [mood.query || mood.label];
 
-    let songs = songsRes.results || [];
-    if (songs.length === 0) {
-      songs = await searchItunesSongs(query, { limit: 20 });
+    const playlistQueries = [];
+    for (const kw of keywordList.slice(0, 3)) {
+      if (cleanLang && cleanLang !== 'all') {
+        playlistQueries.push(`${cleanLang} ${kw}`);
+      } else {
+        playlistQueries.push(kw);
+      }
+    }
+    if (cleanLang && cleanLang !== 'all') {
+      playlistQueries.push(`${keywordList[0]}`);
     }
 
-    const enrichedSongs = await enrichSongsList(songs, safeArt, { maxEnrich: 20 });
+    const playlistBatches = await Promise.all(
+      playlistQueries.map((pq) =>
+        searchSaavnPlaylists(pq, { limit: 8 }).catch(() => ({ results: [] }))
+      )
+    );
+
+    // Deduplicate playlists and prioritize language match + higher song counts
+    const playlistMap = new Map();
+    playlistBatches.forEach((batch, batchIdx) => {
+      for (const pl of batch?.results || []) {
+        if (!pl?.id || playlistMap.has(String(pl.id))) continue;
+        const plLang = String(pl.language || '').toLowerCase();
+        const plTitle = String(pl.title || '').toLowerCase();
+        const langScore =
+          cleanLang !== 'all' && (plLang === cleanLang || plTitle.includes(cleanLang)) ? 50 : 0;
+        const queryOrderBoost = Math.max(0, 20 - batchIdx * 5);
+        const countScore = Math.min(25, Number(pl.songCount || 0) / 2);
+        playlistMap.set(String(pl.id), {
+          ...pl,
+          _score: langScore + queryOrderBoost + countScore,
+        });
+      }
+    });
+
+    const rankedPlaylists = Array.from(playlistMap.values()).sort((a, b) => b._score - a._score);
+    const curatedPlaylists = rankedPlaylists.slice(0, 12).map(({ _score, ...rest }) => rest);
+
+    // Extract genuine mood/genre tracks from top curated playlists (not song-title search!)
+    const detailResults = await Promise.all(
+      curatedPlaylists.slice(0, 3).map((pl) => getSaavnPlaylistById(pl.id).catch(() => null))
+    );
+
+    const perPlaylistTracks = detailResults
+      .map((detail) => (Array.isArray(detail?.tracks) ? detail.tracks : []))
+      .filter((arr) => arr.length > 0);
+
+    // Interleave across curated playlists so results showcase varied artists & moods
+    const rawTracks = [];
+    const seenIds = new Set();
+    const seenTitles = new Set();
+    const maxLen = Math.max(0, ...perPlaylistTracks.map((arr) => arr.length));
+
+    for (let i = 0; i < maxLen && rawTracks.length < 36; i++) {
+      for (let p = 0; p < perPlaylistTracks.length && rawTracks.length < 36; p++) {
+        const song = perPlaylistTracks[p][i];
+        if (!song?.id) continue;
+        const sid = String(song.id);
+        const normTitle = normalizeTextForMatch(song.title || '');
+        if (seenIds.has(sid) || (normTitle && seenTitles.has(normTitle))) continue;
+        seenIds.add(sid);
+        if (normTitle) seenTitles.add(normTitle);
+        rawTracks.push(song);
+      }
+    }
+
+    // Prefer songs in requested language when enough tracks exist
+    let orderedTracks = rawTracks;
+    if (cleanLang && cleanLang !== 'all') {
+      const exactLangTracks = rawTracks.filter(
+        (s) => !s.language || String(s.language).toLowerCase() === cleanLang
+      );
+      const otherLangTracks = rawTracks.filter(
+        (s) => s.language && String(s.language).toLowerCase() !== cleanLang
+      );
+      orderedTracks = exactLangTracks.length >= 10
+        ? [...exactLangTracks, ...otherLangTracks.slice(0, Math.max(0, 20 - exactLangTracks.length))]
+        : rawTracks;
+    }
+
+    // Supplement via song recommendations from top mood track if playlist tracks are sparse
+    if (orderedTracks.length < 15 && orderedTracks[0]?.id) {
+      const recos = await getSaavnSongRecommendations(orderedTracks[0].id, 20).catch(() => []);
+      for (const song of recos || []) {
+        if (!song?.id) continue;
+        const sid = String(song.id);
+        const normTitle = normalizeTextForMatch(song.title || '');
+        if (seenIds.has(sid) || (normTitle && seenTitles.has(normTitle))) continue;
+        seenIds.add(sid);
+        if (normTitle) seenTitles.add(normTitle);
+        orderedTracks.push(song);
+        if (orderedTracks.length >= 25) break;
+      }
+    }
+
+    // Final fallback for international or rare languages where JioSaavn playlists are sparse
+    if (orderedTracks.length < 12) {
+      const itunesTerm = cleanLang !== 'all'
+        ? `${mood.itunesQuery || mood.query || mood.label} ${cleanLang}`
+        : mood.itunesQuery || mood.query || mood.label;
+      const itunesSongs = await searchItunesSongs(itunesTerm, { limit: 20 }).catch(() => []);
+      for (const song of itunesSongs || []) {
+        if (!song?.id) continue;
+        const sid = String(song.id);
+        const normTitle = normalizeTextForMatch(song.title || '');
+        if (seenIds.has(sid) || (normTitle && seenTitles.has(normTitle))) continue;
+        seenIds.add(sid);
+        if (normTitle) seenTitles.add(normTitle);
+        orderedTracks.push(song);
+        if (orderedTracks.length >= 24) break;
+      }
+    }
+
+    const enrichedSongs = await enrichSongsList(orderedTracks.slice(0, 24), safeArt, { maxEnrich: 24 });
     return {
       mood,
       songs: enrichedSongs,
-      playlists: playlistsRes.results || [],
+      playlists: curatedPlaylists,
     };
   });
 }
@@ -707,6 +854,7 @@ export async function getYouMayLikeFeed({
   limit = 12,
   artworkSource = 'jiosaavn',
 } = {}) {
+  const safeLang = (language || 'hindi').toLowerCase().trim();
   const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
   const safePage = Math.max(1, Number(page || 1));
   const safeLimit = Math.min(24, Math.max(6, Number(limit || 12)));
@@ -715,39 +863,61 @@ export async function getYouMayLikeFeed({
     ? artists.filter((a) => a && (a.id || a.name))
     : [];
 
-  if (artistPool.length === 0) {
-    const fallback = await getTopArtistsForPreferences({
-      languages: [language || 'hindi'],
-      limit: 6,
-    }).catch(() => []);
-    artistPool = fallback.map((a) => ({ id: a.id, name: a.name }));
-  }
-
-  // Deduplicate artistPool by lowercase name/id
-  const uniqueArtists = [];
+  // Deduplicate user's selected/followed artists
+  const uniqueUserArtists = [];
   const seenArtists = new Set();
   for (const a of artistPool) {
     const key = String(a.id || a.name).toLowerCase();
     if (!seenArtists.has(key)) {
       seenArtists.add(key);
-      uniqueArtists.push({ id: String(a.id || ''), name: String(a.name || '') });
+      uniqueUserArtists.push({
+        id: String(a.id || ''),
+        name: String(a.name || ''),
+        dominantLanguage: String(a.dominantLanguage || '').toLowerCase(),
+      });
     }
   }
 
-  if (uniqueArtists.length === 0) {
-    return { songs: [], page: safePage, hasMore: false };
-  }
-
-  const sig = uniqueArtists.map((a) => `${a.id}:${a.name}`).join('|').slice(0, 120);
-  const cacheKey = `music:you_may_like:${sig}:p${safePage}:l${safeLimit}:${safeArt}`;
+  const userSig = uniqueUserArtists.map((a) => `${a.id}:${a.name}`).join('|').slice(0, 120);
+  const cacheKey = `music:you_may_like:v2:${safeLang}:${userSig}:p${safePage}:l${safeLimit}:${safeArt}`;
 
   return withCache(cacheKey, 4 * 60 * 1000, async () => {
-    const batchSize = Math.min(4, uniqueArtists.length);
+    // Prioritize user artists matching requested language, then pull top artists for that language
+    const langMatchedUserArtists = uniqueUserArtists.filter(
+      (a) => a.dominantLanguage && a.dominantLanguage === safeLang
+    );
+    const otherUserArtists = uniqueUserArtists.filter(
+      (a) => !a.dominantLanguage || a.dominantLanguage !== safeLang
+    );
+
+    const langTopArtists = await getTopArtistsForPreferences({
+      languages: [safeLang],
+      limit: 6,
+    }).catch(() => []);
+
+    const effectiveArtists = [
+      ...langMatchedUserArtists,
+      ...otherUserArtists.slice(0, 2),
+      ...langTopArtists.map((a) => ({
+        id: String(a.id || ''),
+        name: String(a.name || ''),
+        dominantLanguage: safeLang,
+      })),
+    ].filter((a, idx, arr) => {
+      const k = String(a.id || a.name).toLowerCase();
+      return arr.findIndex((x) => String(x.id || x.name).toLowerCase() === k) === idx;
+    });
+
+    if (effectiveArtists.length === 0) {
+      return { songs: [], page: safePage, hasMore: false };
+    }
+
+    const batchSize = Math.min(4, effectiveArtists.length);
     const slots = [];
     for (let i = 0; i < batchSize; i++) {
       const globalIdx = (safePage - 1) * batchSize + i;
-      const artist = uniqueArtists[globalIdx % uniqueArtists.length];
-      const artistPage = Math.floor(globalIdx / uniqueArtists.length) + 1;
+      const artist = effectiveArtists[globalIdx % effectiveArtists.length];
+      const artistPage = Math.floor(globalIdx / effectiveArtists.length) + 1;
       slots.push({ artist, artistPage });
     }
 
@@ -756,17 +926,24 @@ export async function getYouMayLikeFeed({
         try {
           if (artist.id && /^\d+$/.test(artist.id)) {
             const prof = await getSaavnArtistById(artist.id, { page: artistPage }).catch(() => null);
-            if (prof?.topSongs?.length > 0) {
-              return prof.topSongs;
+            const profLang = String(prof?.dominantLanguage || '').toLowerCase();
+            if (prof?.topSongs?.length > 0 && (!profLang || profLang === safeLang)) {
+              return prof.topSongs.filter(
+                (s) => !s.language || String(s.language).toLowerCase() === safeLang
+              );
             }
           }
           if (artist.name) {
-            const res = await searchSaavnSongs(artist.name, { page: artistPage, limit: 10 }).catch(() => ({
-              results: [],
-            }));
-            if (res.results?.length > 0) return res.results;
+            const res = await searchSaavnSongs(`${artist.name} ${safeLang}`, {
+              page: artistPage,
+              limit: 10,
+            }).catch(() => ({ results: [] }));
+            const langFiltered = (res.results || []).filter(
+              (s) => !s.language || String(s.language).toLowerCase() === safeLang
+            );
+            if (langFiltered.length > 0) return langFiltered;
             if (artistPage === 1) {
-              return await searchItunesSongs(artist.name, { limit: 6 }).catch(() => []);
+              return await searchItunesSongs(`${artist.name} ${safeLang}`, { limit: 6 }).catch(() => []);
             }
           }
           return [];
@@ -790,6 +967,37 @@ export async function getYouMayLikeFeed({
         }
       }
       if (interleaved.length >= safeLimit) break;
+    }
+
+    // Backfill with popular tracks in requested language if artist queries returned sparse matches
+    if (interleaved.length < Math.min(6, safeLimit)) {
+      const langFallback = await searchSaavnSongs(`${safeLang} hits`, {
+        page: safePage,
+        limit: safeLimit,
+      }).catch(() => ({ results: [] }));
+      for (const s of langFallback.results || []) {
+        if (
+          s?.id &&
+          !seenSongIds.has(s.id) &&
+          (!s.language || String(s.language).toLowerCase() === safeLang)
+        ) {
+          seenSongIds.add(s.id);
+          interleaved.push(s);
+          if (interleaved.length >= safeLimit) break;
+        }
+      }
+      if (interleaved.length < 4) {
+        const itunesBackfill = await searchItunesSongs(`${safeLang} top songs`, {
+          limit: safeLimit,
+        }).catch(() => []);
+        for (const s of itunesBackfill || []) {
+          if (s?.id && !seenSongIds.has(s.id)) {
+            seenSongIds.add(s.id);
+            interleaved.push(s);
+            if (interleaved.length >= safeLimit) break;
+          }
+        }
+      }
     }
 
     const enriched = await enrichSongsList(interleaved, safeArt, {

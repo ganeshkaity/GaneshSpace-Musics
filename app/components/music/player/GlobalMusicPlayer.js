@@ -1340,44 +1340,63 @@ export default function GlobalMusicPlayer() {
                 <div className="flex-1 overflow-y-auto no-scrollbar divide-y divide-white/5 mt-2">
                   {queue.map((track, idx) => {
                     const active = idx === queueIndex;
-                  return (
-                      <div
-                        key={`${track.id}-${idx}`}
-                        className={`flex items-center justify-between gap-3 py-2.5 px-2 rounded-xl transition ${
-                          active ? 'bg-white/10' : 'hover:bg-white/5'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => playSong(track, queue)}
-                          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
-                        >
-                          <span className="text-xs font-mono text-gray-400 w-5 text-center shrink-0">
-                            {active ? <Radio size={13} className="text-[#1ed760] mx-auto animate-pulse" /> : idx + 1}
-                          </span>
-                          <img
-                            src={track.image || '/logo.png'}
-                            alt={track.title}
-                            className="w-10 h-10 rounded-lg object-cover shrink-0 bg-black/40"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className={`text-xs font-bold truncate ${active ? 'text-[#1ed760]' : 'text-white'}`}>
-                              {track.title}
-                            </p>
-                            <p className="text-[11px] text-gray-400 truncate">
-                              {track.primaryArtistsText}
-                            </p>
+                    const showPreQueueLabel = queueIndex > 0 && idx === 0;
+                    const showNowPlayingLabel = queueIndex > 0 && idx === queueIndex;
+                    const showUpNextLabel = idx === queueIndex + 1;
+                    return (
+                      <React.Fragment key={`${track.id}-${idx}`}>
+                        {showPreQueueLabel && (
+                          <div className="pt-1 pb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                            Pre-Queue (Recently Listened)
                           </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeFromQueue(idx)}
-                          className="p-1.5 rounded-lg text-gray-500 hover:text-rose-400 hover:bg-white/5 cursor-pointer"
-                          title="Remove from queue"
+                        )}
+                        {showNowPlayingLabel && (
+                          <div className="pt-3 pb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-[#1ed760]">
+                            Now Playing
+                          </div>
+                        )}
+                        {showUpNextLabel && (
+                          <div className="pt-3 pb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                            Up Next
+                          </div>
+                        )}
+                        <div
+                          className={`flex items-center justify-between gap-3 py-2.5 px-2 rounded-xl transition ${
+                            active ? 'bg-white/10' : 'hover:bg-white/5'
+                          }`}
                         >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
+                          <button
+                            type="button"
+                            onClick={() => playSong(track, queue)}
+                            className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            <span className="text-xs font-mono text-gray-400 w-5 text-center shrink-0">
+                              {active ? <Radio size={13} className="text-[#1ed760] mx-auto animate-pulse" /> : idx + 1}
+                            </span>
+                            <img
+                              src={track.image || '/logo.png'}
+                              alt={track.title}
+                              className="w-10 h-10 rounded-lg object-cover shrink-0 bg-black/40"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className={`text-xs font-bold truncate ${active ? 'text-[#1ed760]' : 'text-white'}`}>
+                                {track.title}
+                              </p>
+                              <p className="text-[11px] text-gray-400 truncate">
+                                {track.primaryArtistsText}
+                              </p>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeFromQueue(idx)}
+                            className="p-1.5 rounded-lg text-gray-500 hover:text-rose-400 hover:bg-white/5 cursor-pointer"
+                            title="Remove from queue"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </React.Fragment>
                     );
                   })}
                 </div>

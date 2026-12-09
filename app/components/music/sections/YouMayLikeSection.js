@@ -19,7 +19,7 @@ function readYmlSessionCache(uid, sigKey) {
   }
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.sessionStorage.getItem(`gs_musics_yml_cache_v1_${uid}`);
+    const raw = window.sessionStorage.getItem(`gs_musics_yml_cache_v2_${uid}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     // Support map of entries or single legacy entry
@@ -54,7 +54,7 @@ function writeYmlSessionCache(uid, sigKey, payload) {
   YML_MEMORY_CACHE.set(memKey, entry);
   if (typeof window !== 'undefined') {
     try {
-      const raw = window.sessionStorage.getItem(`gs_musics_yml_cache_v1_${uid}`);
+      const raw = window.sessionStorage.getItem(`gs_musics_yml_cache_v2_${uid}`);
       const map = raw ? JSON.parse(raw) : {};
       const safeMap = map && typeof map === 'object' && !Array.isArray(map) && !map.sigKey ? map : {};
       const trimmedEntries = Object.entries(safeMap)
@@ -62,7 +62,7 @@ function writeYmlSessionCache(uid, sigKey, payload) {
         .slice(-3);
       trimmedEntries.push([sigKey, { ...entry, songs: entry.songs.slice(0, 60) }]);
       window.sessionStorage.setItem(
-        `gs_musics_yml_cache_v1_${uid}`,
+        `gs_musics_yml_cache_v2_${uid}`,
         JSON.stringify(Object.fromEntries(trimmedEntries))
       );
     } catch {
@@ -106,20 +106,24 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
       if (a && (a.id || a.name)) {
         const key = String(a.id || a.name).toLowerCase();
         if (!map.has(key)) {
-          map.set(key, { id: String(a.id || ''), name: String(a.name || '') });
+          map.set(key, {
+            id: String(a.id || ''),
+            name: String(a.name || ''),
+            dominantLanguage: String(a.dominantLanguage || '').toLowerCase(),
+          });
         }
       }
     }
     return Array.from(map.values());
   }, [followedArtists, userProfile?.selectedArtists, settings?.selectedArtists]);
 
-  // Sorted deterministic cache key so artist array ordering never busts cache
+  // Sorted deterministic cache key scoped by selectedLang so changing language refreshes You May Like
   const sigKey = useMemo(() => {
     const artistSig = combinedArtists
       .map((a) => `${a.id}:${a.name}`.toLowerCase())
       .sort()
       .join('|');
-    return `${artistSig || `lang:${selectedLang}`}::${artworkSource}`;
+    return `${artistSig || 'default'}::lang:${selectedLang}::${artworkSource}`;
   }, [combinedArtists, selectedLang, artworkSource]);
 
   // Synchronous initial hydration from memory/session cache to avoid reload flash on Back

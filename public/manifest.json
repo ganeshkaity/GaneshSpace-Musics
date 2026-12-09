@@ -14,8 +14,67 @@
   "orientation": "any",
   "background_color": "#121212",
   "theme_color": "#121212",
+  "prefer_related_applications": false,
   "lang": "en",
   "dir": "ltr",
+  "screenshots": [
+    {
+      "src": "/screenshots/mobile-1.png",
+      "sizes": "810x1441",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "GaneshSpace Music Home & Personalized Mixes on Mobile"
+    },
+    {
+      "src": "/screenshots/mobile-2.png",
+      "sizes": "810x1440",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Mood Discovery, Playlists & Artist Feeds"
+    },
+    {
+      "src": "/screenshots/mobile-3.png",
+      "sizes": "810x1440",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Full-Screen Player & Synced Lyrics"
+    },
+    {
+      "src": "/screenshots/mobile-4.png",
+      "sizes": "810x1440",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Search, Library & Profile Controls"
+    },
+    {
+      "src": "/screenshots/widescreen-1.png",
+      "sizes": "1920x1080",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "GaneshSpace Music Desktop Home Experience"
+    },
+    {
+      "src": "/screenshots/widescreen-2.png",
+      "sizes": "1920x1080",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Trending Charts & Curated Discovery on Desktop"
+    },
+    {
+      "src": "/screenshots/widescreen-3.png",
+      "sizes": "1920x1080",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Playlist Details & Tracklist View"
+    },
+    {
+      "src": "/screenshots/widescreen-4.png",
+      "sizes": "1920x1080",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Explore & Search Catalog on Desktop"
+    }
+  ],
   "categories": [
     "music",
     "entertainment",

@@ -331,12 +331,12 @@ function MusicSearchContent() {
 
         {!debouncedQuery ? (
           <section className="space-y-4">
-            <h2 className="text-lg font-black text-white">Browse by Mood</h2>
+            <h2 className="text-lg font-black text-white">Browse by Mood &amp; Genre</h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
               {MOOD_DISCOVERY_ITEMS.map((mood) => (
                 <Link
                   key={mood.id}
-                  href={`/musics/mood/${encodeURIComponent(mood.id)}`}
+                  href={`/musics/mood/${encodeURIComponent(mood.id)}?language=${encodeURIComponent(language)}`}
                   className={`rounded-xl bg-gradient-to-br ${mood.gradient} border border-white/10 hover:border-[#1ed760]/60 p-4 transition hover:-translate-y-0.5 shadow-md`}
                 >
                   <p className="text-sm font-black text-white">{mood.label}</p>

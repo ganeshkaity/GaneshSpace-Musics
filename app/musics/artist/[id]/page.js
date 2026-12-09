@@ -112,6 +112,16 @@ function ArtistProfileContent() {
   const palette = useDominantColor(artist?.image || '');
   const isFollowed = artist ? followedArtistIds.has(artist.id) : false;
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    document.title = artist?.name
+      ? `${artist.name} | GaneshSpace Music`
+      : 'GaneshSpace Music - Music Player';
+    return () => {
+      document.title = 'GaneshSpace Music - Music Player';
+    };
+  }, [artist?.name]);
+
   return (
     <div
       className="min-h-screen text-white pb-36 md:pb-24 overflow-x-hidden transition-colors duration-700"

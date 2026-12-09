@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
-import { Play, Sparkles } from 'lucide-react';
+import { Play, Shuffle, Sparkles } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import AuthGuard from '../../../components/auth/AuthGuard';
 import { MOOD_DISCOVERY_ITEMS, SUPPORTED_LANGUAGES } from '../../../types/music';
@@ -49,32 +49,57 @@ function MoodDiscoveryContent() {
   const songs = data?.songs || [];
   const playlists = data?.playlists || [];
 
+  const accentHex = moodMeta?.accent || '#1ed760';
+  const topTint = (() => {
+    const clean = accentHex.replace('#', '');
+    if (clean.length !== 6) return 'rgba(30, 215, 96, 0.28)';
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, 0.32)`;
+  })();
+
   return (
-    <div className="min-h-screen bg-[#090b10] text-white pb-36 md:pb-28 overflow-x-hidden">
+    <div
+      className="min-h-screen w-full overflow-x-clip text-white pb-36 md:pb-28"
+      style={{
+        background: `linear-gradient(180deg, ${topTint} 0%, #121212 360px, #121212 100%), #121212`,
+      }}
+    >
       <MusicNavbar />
       {loading ? (
         <MusicDetailSkeleton />
       ) : (
-        <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-6 sm:space-y-8">
-          <section
-            className={`rounded-2xl sm:rounded-3xl bg-gradient-to-br ${moodMeta.gradient} border border-white/15 p-4 sm:p-8 shadow-2xl space-y-4`}
-          >
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-white/80">
-              <Sparkles size={14} /> Mood &amp; Genre Mix
+        <main className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-8">
+          {/* Open unboxed editorial header — no container card, no capsule pill buttons */}
+          <section className="space-y-4 pb-6 border-b border-white/10">
+            <div
+              className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider"
+              style={{ color: accentHex }}
+            >
+              <Sparkles size={14} />
+              <span>Mood &amp; Genre Mix</span>
             </div>
-            <h1 className="text-3xl sm:text-5xl font-black text-white">{moodMeta.label} Vibes</h1>
-            <p className="text-xs sm:text-sm text-white/85 max-w-2xl">{moodMeta.subtitle}</p>
 
-            <div className="flex items-center gap-2 pt-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap">
+            <div className="space-y-1.5">
+              <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
+                {moodMeta.label} Vibes
+              </h1>
+              <p className="text-xs sm:text-sm text-neutral-300 max-w-2xl">{moodMeta.subtitle}</p>
+            </div>
+
+            {/* Rectangular language tabs */}
+            <div className="flex items-center gap-2 pt-1 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap">
               {SUPPORTED_LANGUAGES.map((l) => (
                 <button
                   key={l.id}
                   type="button"
                   onClick={() => setLanguage(l.id)}
-                  className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                  style={language === l.id ? { backgroundColor: accentHex, color: '#0a0a0a' } : undefined}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
                     language === l.id
-                      ? 'bg-white text-black'
-                      : 'bg-black/35 hover:bg-black/55 text-white border border-white/15'
+                      ? ''
+                      : 'bg-white/[0.07] hover:bg-white/[0.14] text-neutral-200'
                   }`}
                 >
                   {l.label}
@@ -83,23 +108,45 @@ function MoodDiscoveryContent() {
             </div>
 
             {songs.length > 0 && (
-              <div className="pt-2">
+              <div className="flex flex-wrap items-center gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => playAlbumOrPlaylist(songs)}
-                  className="px-6 py-3 rounded-full bg-sky-500 hover:bg-sky-400 text-black font-black text-xs sm:text-sm flex items-center gap-2 cursor-pointer shadow-lg"
+                  style={{ backgroundColor: accentHex, color: '#0a0a0a' }}
+                  className="px-5 py-2.5 rounded-lg hover:opacity-90 font-bold text-xs sm:text-sm flex items-center gap-2 cursor-pointer transition"
                 >
-                  <Play size={16} fill="currentColor" /> Play {moodMeta.label} Mix
+                  <Play size={16} fill="currentColor" />
+                  <span>Play {moodMeta.label} Mix</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => playAlbumOrPlaylist(songs, { shuffleStart: true })}
+                  className="px-4 py-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-white font-bold text-xs sm:text-sm flex items-center gap-2 cursor-pointer transition"
+                >
+                  <Shuffle size={15} />
+                  <span>Shuffle</span>
                 </button>
               </div>
             )}
           </section>
 
-          <section className="rounded-3xl bg-[#111520]/80 border border-white/10 p-4 sm:p-6 space-y-1">
-            <h2 className="text-base sm:text-lg font-black mb-3 px-2">Curated Songs</h2>
-            {songs.map((song, idx) => (
-              <TrackRow key={`${song.id}-${idx}`} song={song} index={idx} queueContext={songs} />
-            ))}
+          {/* Open flat song list — no container box */}
+          <section className="space-y-2 pb-6 border-b border-white/10">
+            <h2 className="text-base sm:text-lg font-black mb-2">Curated Songs</h2>
+            {songs.length > 0 ? (
+              songs.map((song, idx) => (
+                <TrackRow
+                  key={`${song.id}-${idx}`}
+                  song={song}
+                  index={idx}
+                  queueContext={songs}
+                />
+              ))
+            ) : (
+              <p className="text-xs text-neutral-400 py-4">
+                No curated tracks found for this mood in {language}. Try switching language above.
+              </p>
+            )}
           </section>
 
           {playlists.length > 0 && (
@@ -118,7 +165,9 @@ function MoodDiscoveryContent() {
 export default function MoodDiscoveryPage() {
   return (
     <AuthGuard requireOnboarding={true}>
-      <MoodDiscoveryContent />
+      <Suspense fallback={<MusicDetailSkeleton />}>
+        <MoodDiscoveryContent />
+      </Suspense>
     </AuthGuard>
   );
 }

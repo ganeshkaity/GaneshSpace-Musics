@@ -303,13 +303,7 @@ function LoginPageContent() {
   };
 
   return (
-    <div
-      className="min-h-screen text-white flex flex-col justify-between px-4 py-8 sm:py-12"
-      style={{
-        background:
-          'radial-gradient(circle at 0% 0%, rgba(30, 215, 96, 0.24) 0%, rgba(22, 51, 38, 0.36) 28%, #121212 65%)',
-      }}
-    >
+    <div className="min-h-screen bg-[#121212] text-white flex flex-col justify-between px-4 py-8 sm:py-12">
       <div id="login-recaptcha-container" />
 
       <div className="w-full max-w-[360px] mx-auto flex flex-col items-center">
@@ -634,8 +628,10 @@ function LoginPageContent() {
             type="button"
             disabled={busy}
             onClick={() => {
-              setError('');
-              setMode('phone');
+              setInfoMsg('');
+              setError(
+                'Mobile number sign-in is currently not working or not available. Please continue with Email, Google, or Facebook.'
+              );
             }}
             className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
           >
@@ -646,10 +642,7 @@ function LoginPageContent() {
           <button
             type="button"
             disabled={busy}
-            onClick={() => {
-              setInfoMsg('');
-              setError('Google sign-in is currently not working / not available. Please continue with email.');
-            }}
+            onClick={() => handleSocialLogin(signInWithGoogle)}
             className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
           >
             <span className="absolute left-5 flex items-center">
@@ -675,7 +668,9 @@ function LoginPageContent() {
             disabled={busy}
             onClick={() => {
               setInfoMsg('');
-              setError('Apple sign-in is currently not working / not available. Please continue with email.');
+              setError(
+                'Apple sign-in is currently not working or not available. Please continue with Email, Google, or Facebook.'
+              );
             }}
             className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
           >

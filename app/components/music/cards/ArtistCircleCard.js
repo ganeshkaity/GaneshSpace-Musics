@@ -4,14 +4,20 @@ import React from 'react';
 import Link from 'next/link';
 import { User } from 'lucide-react';
 
-export default function ArtistCircleCard({ artist }) {
+export default function ArtistCircleCard({ artist, fluid = false }) {
   if (!artist) return null;
   return (
     <Link
       href={`/musics/artist/${encodeURIComponent(artist.id)}`}
-      className="group flex flex-col items-center text-center gap-2.5 w-[124px] sm:w-[144px] shrink-0 p-2 rounded-2xl hover:bg-white/[0.04] transition"
+      className={`group flex flex-col items-center text-center gap-2.5 shrink-0 p-1.5 sm:p-2 rounded-2xl hover:bg-white/[0.04] transition ${
+        fluid ? 'w-full min-w-0' : 'w-[124px] sm:w-[144px]'
+      }`}
     >
-      <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden border-2 border-white/10 group-hover:border-sky-400 shadow-lg transition-all duration-300 bg-[#151a25]">
+      <div
+        className={`relative rounded-full overflow-hidden border-2 border-white/10 group-hover:border-sky-400 shadow-lg transition-all duration-300 bg-[#151a25] ${
+          fluid ? 'w-20 h-20 sm:w-24 sm:h-24' : 'w-24 h-24 sm:w-28 sm:h-28'
+        }`}
+      >
         {artist.image ? (
           <img
             src={artist.image}

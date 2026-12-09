@@ -421,7 +421,7 @@ export function normalizeSaavnPlaylist(raw) {
   };
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = DEFAULT_TIMEOUT_MS) {
+async function fetchJsonWithTimeout(url, timeoutMs = DEFAULT_TIMEOUT_MS, extraHeaders = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -430,6 +430,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = DEFAULT_TIMEOUT_MS) {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         Accept: 'application/json',
+        ...extraHeaders,
       },
       cache: 'no-store',
     });
@@ -443,7 +444,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = DEFAULT_TIMEOUT_MS) {
   }
 }
 
-async function callOfficialSaavn(params = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
+async function callOfficialSaavn(params = {}, timeoutMs = DEFAULT_TIMEOUT_MS, cookieLang = '') {
   const searchParams = new URLSearchParams({
     _format: 'json',
     _marker: '0',
@@ -456,8 +457,12 @@ async function callOfficialSaavn(params = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
       searchParams.set(k, String(v));
     }
   });
+  const langCookieVal = String(cookieLang || params.language || params.entity_language || '')
+    .trim()
+    .toLowerCase();
+  const extraHeaders = langCookieVal ? { Cookie: `L=${encodeURIComponent(langCookieVal)}` } : {};
   const url = `${OFFICIAL_JIOSAAVN_API}?${searchParams.toString()}`;
-  return fetchJsonWithTimeout(url, timeoutMs);
+  return fetchJsonWithTimeout(url, timeoutMs, extraHeaders);
 }
 
 async function callWrapperIfConfigured(pathAndQuery, timeoutMs = DEFAULT_TIMEOUT_MS) {
@@ -754,16 +759,21 @@ export async function getSaavnArtistById(id, { page = 1 } = {}) {
 }
 
 export async function getSaavnHomeModules(language = 'hindi') {
-  const safeLang = encodeURIComponent(language || 'hindi');
+  const cleanLang = String(language || 'hindi').trim().toLowerCase();
+  const safeLang = encodeURIComponent(cleanLang);
 
-  // Official launch data + trending song chart in parallel
+  // Official launch data + trending song chart with JioSaavn `L=<language>` cookie header
   const [launchData, trendingData] = await Promise.all([
-    callOfficialSaavn({ __call: 'webapi.getLaunchData', language: safeLang }).catch(() => null),
-    callOfficialSaavn({
-      __call: 'content.getTrending',
-      entity_type: 'song',
-      entity_language: safeLang,
-    }).catch(() => null),
+    callOfficialSaavn({ __call: 'webapi.getLaunchData', language: safeLang }, DEFAULT_TIMEOUT_MS, cleanLang).catch(() => null),
+    callOfficialSaavn(
+      {
+        __call: 'content.getTrending',
+        entity_type: 'song',
+        entity_language: safeLang,
+      },
+      DEFAULT_TIMEOUT_MS,
+      cleanLang
+    ).catch(() => null),
   ]);
 
   const rawTrendingList = Array.isArray(trendingData)
@@ -808,16 +818,24 @@ export async function getSaavnHomeModules(language = 'hindi') {
     }
   }
 
-  // Combine albums cleanly
-  const newAlbums = [
+  const matchesRequestedLang = (item) => {
+    if (!item) return false;
+    const itemLang = String(item.language || '').trim().toLowerCase();
+    if (!itemLang) return true;
+    return itemLang === cleanLang;
+  };
+
+  // Combine albums cleanly & enforce requested language when metadata indicates a different language
+  const allAlbums = [
     ...(Array.isArray(launchData?.new_albums) ? launchData.new_albums : []),
     ...trendingAlbumIds,
   ]
     .map(normalizeSaavnAlbum)
     .filter(Boolean)
     .filter((a, idx, arr) => arr.findIndex((x) => x.id === a.id) === idx);
+  const newAlbums = allAlbums.filter(matchesRequestedLang);
 
-  const playlists = [
+  const allPlaylists = [
     ...(Array.isArray(launchData?.top_playlists) ? launchData.top_playlists : []),
     ...(Array.isArray(launchData?.charts) ? launchData.charts : []),
     ...trendingPlaylists,
@@ -825,9 +843,10 @@ export async function getSaavnHomeModules(language = 'hindi') {
     .map(normalizeSaavnPlaylist)
     .filter(Boolean)
     .filter((p, idx, arr) => arr.findIndex((x) => x.id === p.id) === idx);
+  const playlists = allPlaylists.filter(matchesRequestedLang);
 
   return {
-    trendingSongs: trendingSongs.slice(0, 20),
+    trendingSongs: trendingSongs.filter(matchesRequestedLang).slice(0, 20),
     newAlbums: newAlbums.slice(0, 20),
     playlists: playlists.slice(0, 20),
   };

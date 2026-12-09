@@ -99,6 +99,21 @@ function AlbumDetailsContent() {
     };
   }, [id, settings.artworkSource]);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    if (album?.title) {
+      const artistText = (album.primaryArtistsText || '').trim();
+      document.title = artistText
+        ? `${album.title} - ${artistText} | GaneshSpace Music`
+        : `${album.title} | GaneshSpace Music`;
+    } else {
+      document.title = 'GaneshSpace Music - Music Player';
+    }
+    return () => {
+      document.title = 'GaneshSpace Music - Music Player';
+    };
+  }, [album]);
+
   const tracks = album?.tracks || [];
   const filteredTracks = useMemo(() => {
     const q = albumQuery.trim().toLowerCase();

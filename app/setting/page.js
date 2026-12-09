@@ -1,18 +1,22 @@
 "use client";
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   ArrowLeft,
+  Bell,
   CheckCircle2,
+  Copy,
   KeyRound,
   Link2,
   Loader2,
   Mail,
   RefreshCw,
+  Send,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
   Unlink,
@@ -20,6 +24,13 @@ import {
 import AuthGuard from '../components/auth/AuthGuard';
 import MusicNavbar from '../components/music/MusicNavbar';
 import { useAuth } from '../context/AuthContext';
+import {
+  getOrCreateDeviceId,
+  getPushConsentState,
+  getStoredFcmToken,
+  registerDeviceForPush,
+  setPushConsentState,
+} from '../lib/notifications/fcmClient';
 
 export default function AccountSettingsPage() {
   const router = useRouter();
@@ -64,6 +75,55 @@ export default function AccountSettingsPage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletePwd, setDeletePwd] = useState('');
+
+  // Push Notifications & Device Management state
+  const [browserPermission, setBrowserPermission] = useState('default');
+  const [pushConsentStatus, setPushConsentStatus] = useState('unset');
+  const [currentDeviceId, setCurrentDeviceId] = useState('');
+  const [currentFcmToken, setCurrentFcmToken] = useState('');
+  const [registeredDevices, setRegisteredDevices] = useState([]);
+  const [loadingDevices, setLoadingDevices] = useState(false);
+  const [pushNotice, setPushNotice] = useState({ type: '', text: '' });
+  const [schedulerInfo, setSchedulerInfo] = useState(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  const loadNotificationDevices = useCallback(async () => {
+    if (!currentUser?.uid) return;
+    setLoadingDevices(true);
+    try {
+      const res = await fetch(
+        `/api/notifications/devices?uid=${encodeURIComponent(currentUser.uid)}`
+      );
+      const data = await res.json();
+      if (data?.success) {
+        if (Array.isArray(data.devices)) setRegisteredDevices(data.devices);
+        if (data.scheduler) setSchedulerInfo(data.scheduler);
+      }
+    } catch {
+      // Ignore fetch failure silently
+    } finally {
+      setLoadingDevices(false);
+    }
+  }, [currentUser?.uid]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 10000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setCurrentDeviceId(getOrCreateDeviceId());
+    setCurrentFcmToken(getStoredFcmToken());
+    if ('Notification' in window) {
+      setBrowserPermission(Notification.permission);
+    } else {
+      setBrowserPermission('unsupported');
+    }
+    const consent = getPushConsentState();
+    setPushConsentStatus(consent?.status || 'unset');
+    loadNotificationDevices();
+  }, [loadNotificationDevices]);
 
   const providerIds = useMemo(() => {
     const fromAuth = (currentUser?.providerData || []).map((p) => p.providerId);
@@ -333,6 +393,149 @@ export default function AccountSettingsPage() {
       router.replace('/login');
     } catch (err) {
       showError(err?.message || 'Could not delete account.');
+      setBusyKey('');
+    }
+  };
+
+  const handleEnablePushHere = async () => {
+    setBanner({ type: '', text: '' });
+    setPushNotice({ type: '', text: '' });
+    setBusyKey('push-enable');
+    try {
+      const reg = await registerDeviceForPush({ uid: currentUser?.uid || '' });
+      setBrowserPermission('granted');
+      setPushConsentStatus('granted');
+      setCurrentDeviceId(reg.deviceId);
+      setCurrentFcmToken(reg.token);
+      await loadNotificationDevices();
+      const okMsg = `Push notifications enabled on ${reg.deviceName} (${reg.deviceId}).`;
+      setPushNotice({ type: 'success', text: okMsg });
+      showSuccess(okMsg);
+    } catch (err) {
+      if (typeof window !== 'undefined' && 'Notification' in window) {
+        setBrowserPermission(Notification.permission);
+      }
+      const errMsg = err?.message || 'Could not enable push notifications.';
+      setPushNotice({ type: 'error', text: errMsg });
+      showError(errMsg);
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleToggleDeviceEnabled = async (device) => {
+    setBanner({ type: '', text: '' });
+    setBusyKey(`dev-toggle-${device.tokenHash}`);
+    try {
+      const nextEnabled = !device.enabled;
+      const res = await fetch('/api/notifications/devices', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tokenHash: device.tokenHash,
+          uid: currentUser?.uid || '',
+          enabled: nextEnabled,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Could not update device setting.');
+      }
+      if (device.deviceId === currentDeviceId) {
+        setPushConsentState(nextEnabled ? 'granted' : 'paused');
+        setPushConsentStatus(nextEnabled ? 'granted' : 'paused');
+      }
+      await loadNotificationDevices();
+      showSuccess(
+        nextEnabled
+          ? `Notifications resumed for ${device.deviceName}.`
+          : `Notifications paused for ${device.deviceName}.`
+      );
+    } catch (err) {
+      showError(err?.message || 'Failed to update device.');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleRemoveDevice = async (device) => {
+    setBanner({ type: '', text: '' });
+    setBusyKey(`dev-del-${device.tokenHash}`);
+    try {
+      const res = await fetch(
+        `/api/notifications/devices?tokenHash=${encodeURIComponent(
+          device.tokenHash
+        )}&uid=${encodeURIComponent(currentUser?.uid || '')}`,
+        { method: 'DELETE' }
+      );
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Could not remove device.');
+      }
+      if (device.deviceId === currentDeviceId && typeof window !== 'undefined') {
+        window.localStorage.removeItem('gs_fcm_device_token');
+        setCurrentFcmToken('');
+        setPushConsentState('paused');
+        setPushConsentStatus('paused');
+      }
+      await loadNotificationDevices();
+      showSuccess(`Removed device ${device.deviceName}.`);
+    } catch (err) {
+      showError(err?.message || 'Failed to remove device.');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setBanner({ type: '', text: '' });
+    setPushNotice({ type: '', text: '' });
+    setBusyKey('push-test');
+    try {
+      const res = await fetch('/api/notifications/send-random', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetUid: currentUser?.uid || '',
+          targetToken: currentFcmToken || '',
+          forceBanner: true,
+          language: 'hindi',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Test notification dispatch failed.');
+      }
+      if (data.skipped || data.sentCount === 0) {
+        const msg =
+          data.lastError ||
+          data.reason ||
+          'No active registered devices found. Tap Re-Sync This Device first.';
+        setPushNotice({ type: 'error', text: msg });
+        showError(msg);
+      } else {
+        if (typeof window !== 'undefined' && data.title) {
+          window.dispatchEvent(
+            new CustomEvent('gs_show_push_preview', {
+              detail: {
+                title: data.title,
+                body: data.body || '',
+                image: data.imageUrl || '',
+                url: data.targetUrl || '/musics',
+                tag: `gs_push_${data.title.slice(0, 24)}`,
+              },
+            })
+          );
+        }
+        const msg = `Test push sent (${data.bannerGenerated ? 'with ImgBB banner' : 'with track art'}): "${data.title}"`;
+        setPushNotice({ type: 'success', text: msg });
+        showSuccess(msg);
+      }
+    } catch (err) {
+      const msg = err?.message || 'Could not send test push notification.';
+      setPushNotice({ type: 'error', text: msg });
+      showError(msg);
+    } finally {
       setBusyKey('');
     }
   };
@@ -768,7 +971,226 @@ export default function AccountSettingsPage() {
               </form>
             </section>
 
-            {/* 6. Music Taste Shortcut */}
+            {/* 6. Push Notifications & Registered Devices */}
+            <section className="py-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-white flex items-center gap-2">
+                    <Bell size={17} className="text-[#1ed760]" />
+                    <span>Push Notifications &amp; Devices</span>
+                  </h2>
+                  <p className="text-xs text-neutral-400 mt-1">
+                    Browser Permission:{' '}
+                    <span
+                      className={
+                        browserPermission === 'granted'
+                          ? 'text-[#1ed760] font-semibold'
+                          : browserPermission === 'denied'
+                            ? 'text-rose-400 font-semibold'
+                            : 'text-amber-300 font-semibold'
+                      }
+                    >
+                      {browserPermission}
+                    </span>{' '}
+                    • Consent:{' '}
+                    <span className="text-neutral-200 font-semibold">{pushConsentStatus}</span>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyKey === 'push-enable'}
+                    onClick={handleEnablePushHere}
+                    className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {busyKey === 'push-enable' && <Loader2 size={13} className="animate-spin" />}
+                    <span>
+                      {currentFcmToken ? 'Re-Sync This Device' : 'Enable Notifications'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyKey === 'push-test' || registeredDevices.length === 0}
+                    onClick={handleSendTestPush}
+                    className="px-3.5 py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {busyKey === 'push-test' ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <Send size={13} />
+                    )}
+                    <span>Send Test AI Banner Push</span>
+                  </button>
+                </div>
+              </div>
+
+              {pushNotice.text && (
+                <p
+                  className={`pl-3 py-1.5 border-l-2 text-xs font-semibold ${
+                    pushNotice.type === 'success'
+                      ? 'border-[#1ed760] text-emerald-200'
+                      : 'border-rose-500 text-rose-200'
+                  }`}
+                >
+                  {pushNotice.text}
+                </p>
+              )}
+
+              {/* Next Notification Schedule & Offline Catch-up Queue Status */}
+              {schedulerInfo && (() => {
+                const nextAt = Number(schedulerInfo.nextTriggerAt || 0);
+                const msLeft = nextAt ? Math.max(0, nextAt - nowTick) : 0;
+                const isDueOrQueued = schedulerInfo.pendingQueued || (nextAt > 0 && msLeft === 0);
+                const hrs = Math.floor(msLeft / 3600000);
+                const mins = Math.floor((msLeft % 3600000) / 60000);
+                const countdownText = hrs > 0 ? `${hrs}h ${mins}m` : `${Math.max(1, mins)}m`;
+                const nextTimeStr = nextAt
+                  ? new Date(nextAt).toLocaleString(undefined, {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })
+                  : 'Scheduled automatically';
+
+                return (
+                  <div className="py-2.5 border-t border-white/[0.06] space-y-1 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-neutral-400">Next Notification:</span>
+                      {isDueOrQueued ? (
+                        <span className="text-[#1ed760] font-semibold">
+                          Queued — delivering to all devices as soon as a device is online
+                        </span>
+                      ) : (
+                        <span className="text-white font-semibold">
+                          {nextTimeStr}{' '}
+                          <span className="text-[#1ed760]">(in {countdownText})</span>
+                        </span>
+                      )}
+                    </div>
+                    {schedulerInfo.lastSentAt && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500">
+                        <span>Last Broadcast:</span>
+                        <span className="truncate max-w-xs sm:max-w-md">
+                          {new Date(schedulerInfo.lastSentAt).toLocaleString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          })}
+                          {schedulerInfo.lastSongTitle ? ` • "${schedulerInfo.lastSongTitle}"` : ''}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* This Device ID */}
+              <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-white/[0.06] text-xs">
+                <div>
+                  <span className="text-neutral-400">This Device ID: </span>
+                  <code className="font-mono text-white font-semibold">
+                    {currentDeviceId || 'Unavailable'}
+                  </code>
+                </div>
+                {currentDeviceId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(currentDeviceId).then(() => {
+                        showSuccess('Device ID copied to clipboard.');
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-white/[0.07] hover:bg-white/[0.14] text-neutral-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy size={11} />
+                    <span>Copy ID</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Registered Notification Devices List */}
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold text-neutral-300 flex items-center gap-1.5">
+                    <Smartphone size={13} className="text-[#1ed760]" />
+                    <span>Registered Devices ({registeredDevices.length})</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={loadNotificationDevices}
+                    disabled={loadingDevices}
+                    className="text-xs font-semibold text-neutral-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw size={12} className={loadingDevices ? 'animate-spin' : ''} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                {loadingDevices && registeredDevices.length === 0 ? (
+                  <p className="text-xs text-neutral-500 py-2">Loading registered devices...</p>
+                ) : registeredDevices.length === 0 ? (
+                  <p className="text-xs text-neutral-500 py-2">
+                    No notification devices linked to this account yet.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+                    {registeredDevices.map((dev) => {
+                      const isThisDevice = dev.deviceId === currentDeviceId;
+                      return (
+                        <div
+                          key={dev.tokenHash}
+                          className="py-3 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white">
+                              {dev.deviceName}
+                              {isThisDevice && (
+                                <span className="ml-2 text-[11px] font-bold text-[#1ed760]">
+                                  (This Device)
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[11px] text-neutral-400 font-mono truncate">
+                              ID: {dev.deviceId} • {dev.platform}
+                              {dev.tokenPreview ? ` • Token: ${dev.tokenPreview}` : ''}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={busyKey === `dev-toggle-${dev.tokenHash}`}
+                              onClick={() => handleToggleDeviceEnabled(dev)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                dev.enabled
+                                  ? 'bg-[#1ed760]/15 hover:bg-[#1ed760]/25 text-[#1ed760]'
+                                  : 'bg-white/[0.08] hover:bg-white/[0.14] text-neutral-300'
+                              }`}
+                            >
+                              {dev.enabled ? 'Active' : 'Paused'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyKey === `dev-del-${dev.tokenHash}`}
+                              onClick={() => handleRemoveDevice(dev)}
+                              className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-200 text-xs font-bold transition cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* 7. Music Taste Shortcut */}
             <section className="py-6 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-white flex items-center gap-2">

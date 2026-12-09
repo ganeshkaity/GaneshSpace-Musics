@@ -42,10 +42,9 @@ function PreferencesContent() {
   const [hasMoreArtists, setHasMoreArtists] = useState(true);
   const [loadingMoreArtists, setLoadingMoreArtists] = useState(false);
 
-  // Related 5 artists shown directly below the most recently selected artist
-  const [expandedForArtist, setExpandedForArtist] = useState(null); // { id, name }
-  const [relatedArtistsMap, setRelatedArtistsMap] = useState({}); // { [artistId]: Artist[] }
+  // Inline related artists loader state (inserted directly into the grid after selected artist)
   const [loadingRelatedFor, setLoadingRelatedFor] = useState('');
+  const relatedInsertedRef = useRef(new Set());
 
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -110,6 +109,7 @@ function PreferencesContent() {
 
     setArtistsPage(1);
     setHasMoreArtists(true);
+    relatedInsertedRef.current.clear();
 
     if (TOP_ARTISTS_CACHE.has(cacheKey)) {
       setTopArtists(TOP_ARTISTS_CACHE.get(cacheKey));
@@ -259,41 +259,58 @@ function PreferencesContent() {
     [selectedArtists]
   );
 
+  const insertRelatedIntoGrid = useCallback((anchorId, relatedList, useSearchList) => {
+    const updater = useSearchList ? setSearchResults : setTopArtists;
+    updater((prev) => {
+      const existingIds = new Set(prev.map((a) => String(a.id)));
+      const fresh = (relatedList || [])
+        .filter((r) => r?.id && !existingIds.has(String(r.id)))
+        .slice(0, 5);
+      if (fresh.length === 0) return prev;
+      const anchorIdx = prev.findIndex((a) => String(a.id) === String(anchorId));
+      if (anchorIdx === -1) return [...prev, ...fresh];
+      return [...prev.slice(0, anchorIdx + 1), ...fresh, ...prev.slice(anchorIdx + 1)];
+    });
+  }, []);
+
   const fetchRelatedArtistsFor = useCallback(
-    async (artist) => {
+    async (artist, isSearchMode = false) => {
       if (!artist?.id) return;
       const targetId = String(artist.id);
-      setExpandedForArtist({ id: targetId, name: artist.name });
+      if (relatedInsertedRef.current.has(targetId)) return;
+      relatedInsertedRef.current.add(targetId);
 
       if (RELATED_ARTISTS_CACHE.has(targetId)) {
-        const cached = RELATED_ARTISTS_CACHE.get(targetId);
-        setRelatedArtistsMap((prev) => ({ ...prev, [targetId]: cached }));
+        insertRelatedIntoGrid(targetId, RELATED_ARTISTS_CACHE.get(targetId), isSearchMode);
         return;
       }
 
       setLoadingRelatedFor(targetId);
       try {
-        const exclude = topArtists.map((a) => a.id).slice(0, 30).join(',');
+        const excludePool = (isSearchMode ? searchResults : topArtists)
+          .map((a) => a.id)
+          .slice(0, 40)
+          .join(',');
         const primaryLang = artist.dominantLanguage || selectedLanguages[0] || 'hindi';
         const res = await fetch(
           `/api/music/artists/related?id=${encodeURIComponent(targetId)}&name=${encodeURIComponent(
             artist.name
-          )}&language=${encodeURIComponent(primaryLang)}&exclude=${encodeURIComponent(exclude)}`
+          )}&language=${encodeURIComponent(primaryLang)}&exclude=${encodeURIComponent(excludePool)}`
         );
         const data = await res.json();
         const rel = Array.isArray(data?.artists) ? data.artists.slice(0, 5) : [];
         RELATED_ARTISTS_CACHE.set(targetId, rel);
-        setRelatedArtistsMap((prev) => ({ ...prev, [targetId]: rel }));
+        insertRelatedIntoGrid(targetId, rel, isSearchMode);
       } catch {
-        setRelatedArtistsMap((prev) => ({ ...prev, [targetId]: [] }));
+        // Ignore related fetch error silently so user selection stays uninterrupted
       } finally {
         setLoadingRelatedFor((curr) => (curr === targetId ? '' : curr));
       }
     },
-    [selectedLanguages, topArtists]
+    [insertRelatedIntoGrid, searchResults, selectedLanguages, topArtists]
   );
 
-  const toggleArtist = (artist, { anchorId = null } = {}) => {
+  const toggleArtist = (artist) => {
     if (!artist?.id) return;
     setError('');
     const targetId = String(artist.id);
@@ -301,9 +318,6 @@ function PreferencesContent() {
 
     if (alreadySelected) {
       setSelectedArtists((prev) => prev.filter((a) => String(a.id) !== targetId));
-      if (expandedForArtist?.id === targetId) {
-        setExpandedForArtist(null);
-      }
       return;
     }
 
@@ -318,10 +332,7 @@ function PreferencesContent() {
       },
     ]);
 
-    // When selecting an artist from main grid (not inside an existing related strip), show 5 related artists directly below it
-    if (!anchorId) {
-      fetchRelatedArtistsFor(artist);
-    }
+    fetchRelatedArtistsFor(artist, Boolean(debouncedQuery));
   };
 
   const handleGoToArtists = () => {
@@ -402,7 +413,7 @@ function PreferencesContent() {
             )}
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#1ed760]">
-                Step {step} of 2 &bull; Personalize Your Music
+                Step {step} / 2 
               </p>
               <h1 className="text-base sm:text-xl font-black tracking-tight text-white">
                 {step === 1 ? 'What languages do you listen to?' : 'Choose your favorite artists'}
@@ -579,8 +590,6 @@ function PreferencesContent() {
                   {displayedArtists.map((artist) => {
                     const artId = String(artist.id);
                     const isSelected = selectedArtistIds.has(artId);
-                    const isExpandedHere = expandedForArtist?.id === artId;
-                    const relatedForThis = relatedArtistsMap[artId] || [];
                     const isLoadingRel = loadingRelatedFor === artId;
 
                     return (
@@ -627,81 +636,17 @@ function PreferencesContent() {
                           </span>
                         </button>
 
-                        {/* 5 Related Artists Panel directly below the selected artist */}
-                        {isExpandedHere && (isLoadingRel || relatedForThis.length > 0) && (
-                          <div className="col-span-full py-3 px-2 border-y border-[#1ed760]/30 bg-[#1ed760]/[0.05] rounded-xl space-y-3">
-                            <div className="flex items-center justify-between px-1">
-                              <p className="text-xs font-bold text-[#1ed760] flex items-center gap-1.5">
-                                <Sparkles size={13} />
-                                <span>More artists like {artist.name}</span>
-                              </p>
-                              <button
-                                type="button"
-                                onClick={() => setExpandedForArtist(null)}
-                                className="text-[11px] text-neutral-400 hover:text-white cursor-pointer"
-                              >
-                                Hide
-                              </button>
+                        {/* Loading placeholders inline in the same grid while fetching 5 related artists */}
+                        {isLoadingRel &&
+                          Array.from({ length: 5 }).map((_, i) => (
+                            <div
+                              key={`rel-sk-${artId}-${i}`}
+                              className="flex flex-col items-center gap-2.5 p-3"
+                            >
+                              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-white/10 animate-pulse" />
+                              <div className="h-3.5 w-20 rounded bg-white/10 animate-pulse" />
                             </div>
-
-                            {isLoadingRel ? (
-                              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                                {Array.from({ length: 5 }).map((_, i) => (
-                                  <div key={i} className="flex flex-col items-center gap-2 p-2">
-                                    <div className="w-20 h-20 rounded-full bg-white/10 animate-pulse" />
-                                    <div className="h-3 w-16 rounded bg-white/10 animate-pulse" />
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                                {relatedForThis.map((rel) => {
-                                  const relSelected = selectedArtistIds.has(String(rel.id));
-                                  return (
-                                    <button
-                                      key={`rel-${artId}-${rel.id}`}
-                                      type="button"
-                                      onClick={() => toggleArtist(rel, { anchorId: artId })}
-                                      className={`group flex flex-col items-center text-center gap-2 p-2.5 rounded-xl border transition cursor-pointer ${
-                                        relSelected
-                                          ? 'bg-[#1ed760]/15 border-[#1ed760]'
-                                          : 'bg-black/25 hover:bg-white/[0.08] border-white/10'
-                                      }`}
-                                    >
-                                      <div className="relative w-20 h-20 rounded-full overflow-hidden border border-white/15 bg-[#1a1a1a]">
-                                        {rel.image ? (
-                                          <img
-                                            src={rel.image}
-                                            alt={rel.name}
-                                            className="w-full h-full object-cover"
-                                          />
-                                        ) : (
-                                          <div className="w-full h-full flex items-center justify-center">
-                                            <User size={24} className="text-neutral-500" />
-                                          </div>
-                                        )}
-                                        {relSelected && (
-                                          <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-                                            <div className="w-7 h-7 rounded-full bg-[#1ed760] text-black flex items-center justify-center">
-                                              <Check size={15} strokeWidth={3} />
-                                            </div>
-                                          </div>
-                                        )}
-                                      </div>
-                                      <span
-                                        className={`text-xs font-bold line-clamp-1 ${
-                                          relSelected ? 'text-[#1ed760]' : 'text-white'
-                                        }`}
-                                      >
-                                        {rel.name}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        )}
+                          ))}
                       </React.Fragment>
                     );
                   })}

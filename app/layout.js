@@ -2,7 +2,9 @@ import { Inter } from 'next/font/google';
 import './globals.css';
 import { AuthProvider } from './context/AuthContext';
 import { MusicPlayerProvider } from './context/MusicPlayerContext';
+import { PwaInstallProvider } from './context/PwaInstallContext';
 import GlobalMusicPlayer from './components/music/player/GlobalMusicPlayer';
+import { PushNotificationRuntime } from './components/auth/PushNotificationPrompt';
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -51,12 +53,15 @@ export default function RootLayout({ children }) {
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
       </head>
       <body className={`bg-[#121212] text-white min-h-screen ${inter.className}`} suppressHydrationWarning>
-        <AuthProvider>
-          <MusicPlayerProvider>
-            {children}
-            <GlobalMusicPlayer />
-          </MusicPlayerProvider>
-        </AuthProvider>
+        <PwaInstallProvider>
+          <AuthProvider>
+            <MusicPlayerProvider>
+              {children}
+              <GlobalMusicPlayer />
+              <PushNotificationRuntime />
+            </MusicPlayerProvider>
+          </AuthProvider>
+        </PwaInstallProvider>
       </body>
     </html>
   );

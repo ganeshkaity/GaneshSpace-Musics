@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
   MoreVertical,
@@ -44,6 +44,7 @@ function formatPlaylistDuration(tracks = []) {
 function ProviderPlaylistContent() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const id = decodeURIComponent(params?.id || '');
   const {
     settings,
@@ -58,6 +59,9 @@ function ProviderPlaylistContent() {
     favoriteIds,
     toggleFavorite,
     recordRecentPlaylist,
+    favorites,
+    recentlyPlayed,
+    followedArtists,
   } = useMusicPlayer();
 
   const [playlist, setPlaylist] = useState(null);
@@ -76,7 +80,81 @@ function ProviderPlaylistContent() {
     let active = true;
     setLoading(true);
     setError('');
-    fetch(`/api/music/playlist/${encodeURIComponent(id)}?artworkSource=${settings.artworkSource || 'jiosaavn'}`)
+    const art = settings.artworkSource || 'jiosaavn';
+
+    if (id.startsWith('mix-')) {
+      const langParam = (searchParams?.get('lang') || settings.preferredLanguage || 'hindi').toLowerCase();
+      const titleParam = searchParams?.get('title') || 'Your Daily Mix';
+      let cachedMix = null;
+      if (typeof window !== 'undefined') {
+        try {
+          const raw = window.sessionStorage.getItem(`gs_mix_playlist_${id}`);
+          if (raw) cachedMix = JSON.parse(raw);
+        } catch {}
+      }
+
+      Promise.all([
+        fetch(`/api/music/home?language=${encodeURIComponent(langParam)}&artworkSource=${encodeURIComponent(art)}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+        cachedMix?.tracks?.length >= 10
+          ? Promise.resolve(null)
+          : fetch('/api/music/queue/next', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                currentSong: cachedMix?.tracks?.[0] || recentlyPlayed?.[0] || favorites?.[0] || null,
+                language: langParam,
+                preferredLanguages: [langParam],
+                followedArtists,
+                favorites,
+                recentlyPlayed,
+                excludeIds: (cachedMix?.tracks || []).map((t) => String(t.id)),
+                limit: 20,
+                artworkSource: art,
+              }),
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null),
+      ])
+        .then(([homeRes, queueRes]) => {
+          if (!active) return;
+          const baseTracks = Array.isArray(cachedMix?.tracks) ? cachedMix.tracks : [];
+          const extraTracks = Array.isArray(queueRes?.tracks) ? queueRes.tracks : [];
+          const homeTrending = Array.isArray(homeRes?.trendingSongs) ? homeRes.trendingSongs : [];
+          const seen = new Set();
+          const tracks = [...baseTracks, ...extraTracks, ...(baseTracks.length ? [] : homeTrending)].filter((t) => {
+            if (!t?.id || seen.has(String(t.id))) return false;
+            seen.add(String(t.id));
+            return true;
+          }).slice(0, 25);
+
+          setPlaylist({
+            id,
+            title: cachedMix?.title || titleParam,
+            subtitle: cachedMix?.subtitle || `Personalized ${langParam} mix`,
+            image: cachedMix?.image || tracks[0]?.image || '',
+            language: langParam,
+            songCount: tracks.length,
+            tracks,
+            relatedSongs: (homeRes?.mostPlayedWeekly || []).filter((s) => !seen.has(String(s.id))).slice(0, 12),
+            relatedPlaylists: (homeRes?.recommendedPlaylists || []).slice(0, 12),
+            provider: 'ganeshspace',
+          });
+        })
+        .catch(() => {
+          if (active) setError('Unable to load mix details.');
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+
+      return () => {
+        active = false;
+      };
+    }
+
+    fetch(`/api/music/playlist/${encodeURIComponent(id)}?artworkSource=${art}`)
       .then((r) => r.json())
       .then((d) => {
         if (!active) return;
@@ -95,7 +173,17 @@ function ProviderPlaylistContent() {
     return () => {
       active = false;
     };
-  }, [id, settings.artworkSource]);
+  }, [id, settings.artworkSource, settings.preferredLanguage, searchParams]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    document.title = playlist?.title
+      ? `${playlist.title} | GaneshSpace Music`
+      : 'GaneshSpace Music - Music Player';
+    return () => {
+      document.title = 'GaneshSpace Music - Music Player';
+    };
+  }, [playlist?.title]);
 
   const tracks = playlist?.tracks || [];
   const relatedSongs = playlist?.relatedSongs || [];
@@ -349,7 +437,7 @@ function ProviderPlaylistContent() {
           {/* DESKTOP: Left Column | Right Song List */}
           <div className="flex flex-col md:grid md:grid-cols-12 md:gap-10 gap-6">
             {/* FIXED LEFT COLUMN ON DESKTOP */}
-            <div className="md:col-span-5 flex flex-col justify-start space-y-5 shrink-0">
+            <div className="md:col-span-5 md:sticky md:top-20 md:self-start flex flex-col justify-start space-y-5 shrink-0">
               <div className="flex justify-center md:justify-start">
                 <div className="w-56 h-56 sm:w-64 sm:h-64 md:w-full md:max-w-[330px] aspect-square rounded-xl overflow-hidden shadow-[0_24px_65px_rgba(0,0,0,0.7)] bg-black/40 border border-white/10">
                   {playlist.image ? (
@@ -499,8 +587,8 @@ function ProviderPlaylistContent() {
               </div>
             </div>
 
-            {/* SCROLLABLE RIGHT COLUMN (Song List Scrolls Cleanly on Desktop) */}
-            <section className="md:col-span-7 md:max-h-[70vh] md:overflow-y-auto no-scrollbar md:bg-black/25 md:rounded-xl md:border md:border-white/10 md:p-4 space-y-1 pb-8">
+            {/* OPEN RIGHT COLUMN SONG LIST (No container box) */}
+            <section className="md:col-span-7 space-y-1 pb-8">
               {filteredTracks.length === 0 ? (
                 <p className="text-xs text-gray-400 py-8 text-center">
                   {playlistQuery ? `No songs matching "${playlistQuery}".` : 'No tracks found in this playlist.'}
@@ -662,7 +750,9 @@ function ProviderPlaylistContent() {
 export default function ProviderPlaylistPage() {
   return (
     <AuthGuard requireOnboarding={true}>
-      <ProviderPlaylistContent />
+      <Suspense fallback={<MusicDetailSkeleton />}>
+        <ProviderPlaylistContent />
+      </Suspense>
     </AuthGuard>
   );
 }

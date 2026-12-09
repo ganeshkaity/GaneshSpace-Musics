@@ -1,8 +1,8 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Heart,
   ListMusic,
@@ -42,6 +42,7 @@ const LIBRARY_TABS = [
 ];
 
 function MusicLibraryContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialTab = searchParams?.get('tab') || 'playlists';
   const initialPlaylistId = searchParams?.get('playlist') || '';
@@ -76,20 +77,52 @@ function MusicLibraryContent() {
   const [editDesc, setEditDesc] = useState('');
 
   useEffect(() => {
-    if (searchParams?.get('tab')) setActiveTab(searchParams.get('tab'));
-    if (searchParams?.get('playlist')) {
+    const tabParam = searchParams?.get('tab');
+    const playlistParam = searchParams?.get('playlist');
+    if (playlistParam) {
       setActiveTab('playlists');
-      setSelectedPlaylistId(searchParams.get('playlist'));
+      setSelectedPlaylistId(playlistParam);
       setPlaylistModalOpen(true);
+    } else {
+      setPlaylistModalOpen(false);
+      setSelectedPlaylistId('');
+      if (tabParam) setActiveTab(tabParam);
     }
   }, [searchParams]);
+
+  const openPlaylistModal = useCallback(
+    (playlist) => {
+      if (!playlist?.id) return;
+      setActiveTab('playlists');
+      setSelectedPlaylistId(playlist.id);
+      setPlaylistModalOpen(true);
+      router.push(`/musics/library?playlist=${encodeURIComponent(playlist.id)}`, {
+        scroll: false,
+      });
+    },
+    [router]
+  );
+
+  const closePlaylistModal = useCallback(() => {
+    setPlaylistModalOpen(false);
+    setSelectedPlaylistId('');
+    const nextUrl =
+      activeTab && activeTab !== 'playlists'
+        ? `/musics/library?tab=${encodeURIComponent(activeTab)}`
+        : '/musics/library';
+    router.replace(nextUrl, { scroll: false });
+  }, [router, activeTab]);
 
   const allPlaylists = [
     ...playlists.map((p) => ({ ...p, isSmart: false })),
     ...smartPlaylists,
   ];
   const activePlaylist =
-    allPlaylists.find((p) => p.id === selectedPlaylistId) || null;
+    allPlaylists.find(
+      (p) =>
+        p.id === selectedPlaylistId ||
+        (selectedPlaylistId && (p.name || '').toLowerCase() === selectedPlaylistId.toLowerCase())
+    ) || null;
 
   useEffect(() => {
     if (!playlistModalOpen || !activePlaylist) return undefined;
@@ -99,7 +132,7 @@ function MusicLibraryContent() {
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        setPlaylistModalOpen(false);
+        closePlaylistModal();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -108,12 +141,23 @@ function MusicLibraryContent() {
       document.body.style.overflow = prevBodyOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [playlistModalOpen, activePlaylist]);
+  }, [playlistModalOpen, activePlaylist, closePlaylistModal]);
 
   useEffect(() => {
     setModalSearchOpen(false);
     setModalTrackQuery('');
   }, [selectedPlaylistId]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    document.title =
+      playlistModalOpen && activePlaylist?.name
+        ? `${activePlaylist.name} | GaneshSpace Music`
+        : 'Your Library | GaneshSpace Music';
+    return () => {
+      document.title = 'GaneshSpace Music - Music Player';
+    };
+  }, [playlistModalOpen, activePlaylist?.name]);
 
   const filteredModalTracks = (() => {
     const raw = activePlaylist?.tracks || [];
@@ -149,8 +193,7 @@ function MusicLibraryContent() {
     setNewDesc('');
     setShowCreateForm(false);
     if (created?.id) {
-      setSelectedPlaylistId(created.id);
-      setPlaylistModalOpen(true);
+      openPlaylistModal(created);
     }
   };
 
@@ -192,7 +235,7 @@ function MusicLibraryContent() {
             <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={() => setPlaylistModalOpen(false)}
+                onClick={closePlaylistModal}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/25 hover:bg-black/45 border border-white/10 text-xs font-bold text-white transition cursor-pointer"
               >
                 <ArrowLeft size={15} />
@@ -224,7 +267,7 @@ function MusicLibraryContent() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPlaylistModalOpen(false)}
+                  onClick={closePlaylistModal}
                   className="p-2 rounded-lg bg-black/25 hover:bg-black/45 border border-white/10 text-white transition cursor-pointer"
                   title="Close Playlist"
                 >
@@ -370,7 +413,7 @@ function MusicLibraryContent() {
                         type="button"
                         onClick={() => {
                           deletePlaylist(activePlaylist.id);
-                          setPlaylistModalOpen(false);
+                          closePlaylistModal();
                         }}
                         className="p-2.5 rounded-lg bg-black/25 hover:bg-rose-500/30 border border-white/15 text-white/90 hover:text-rose-300 cursor-pointer"
                         title="Delete Playlist"
@@ -558,10 +601,7 @@ function MusicLibraryContent() {
                     <button
                       key={pl.id}
                       type="button"
-                      onClick={() => {
-                        setSelectedPlaylistId(pl.id);
-                        setPlaylistModalOpen(true);
-                      }}
+                      onClick={() => openPlaylistModal(pl)}
                       className="w-full flex items-center gap-3.5 p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] hover:border-[#1ed760]/40 text-left transition cursor-pointer group"
                     >
                       <div className="w-14 h-14 rounded-lg overflow-hidden bg-black/40 shrink-0 flex items-center justify-center border border-white/10">
@@ -595,10 +635,7 @@ function MusicLibraryContent() {
                     <button
                       key={sp.id}
                       type="button"
-                      onClick={() => {
-                        setSelectedPlaylistId(sp.id);
-                        setPlaylistModalOpen(true);
-                      }}
+                      onClick={() => openPlaylistModal(sp)}
                       className="w-full flex items-center gap-3.5 p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] hover:border-[#1ed760]/40 text-left transition cursor-pointer group"
                     >
                       <div className="w-14 h-14 rounded-lg overflow-hidden bg-black/40 shrink-0 flex items-center justify-center border border-white/10">

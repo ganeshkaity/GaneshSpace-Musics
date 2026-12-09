@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import {
@@ -24,9 +25,11 @@ import {
   Shield,
   Trash2,
   Mail,
+  Download,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../context/MusicPlayerContext';
 import { useAuth } from '../../context/AuthContext';
+import { usePwaInstall } from '../../context/PwaInstallContext';
 import BrandLogo from './BrandLogo';
 import SearchSuggestionsDropdown, { useSearchAutocomplete } from './SearchSuggestionsDropdown';
 
@@ -37,12 +40,18 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
   const { currentUser, userProfile, logout } = useAuth();
   const uid = currentUser?.uid || '';
   const { settings, setSettingsModalOpen, currentTrack, isPlaying, setIsExpanded, clearQueue } = useMusicPlayer();
+  const { isInstalled, promptInstall } = usePwaInstall();
 
   const [query, setQuery] = useState(initialQuery);
   const [focused, setFocused] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const {
     matchingHistory,
@@ -70,21 +79,72 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
     if (isSearchPage) setMobileSearchOpen(false);
   }, [initialQuery, isSearchPage]);
 
-  // Close mobile sidebar drawer on route change or Escape
+  // Sync mobile slide menu state with URL `?menu-bar=open` (supports browser Back & direct links)
   useEffect(() => {
-    setMobileMenuOpen(false);
+    if (typeof window === 'undefined') return undefined;
+    const syncFromUrl = () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        setMobileMenuOpen(params.get('menu-bar') === 'open');
+      } catch {}
+    };
+    syncFromUrl();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
   }, [pathname]);
+
+  const openMobileMenu = () => {
+    setMobileMenuOpen(true);
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.get('menu-bar') !== 'open') {
+          url.searchParams.set('menu-bar', 'open');
+          window.history.pushState(
+            { ...(window.history.state || {}), gsMobileMenuOpen: true },
+            '',
+            url.pathname + url.search + url.hash
+          );
+        }
+      } catch {}
+    }
+  };
+
+  const closeMobileMenu = ({ navigateAway = false, replaceOnly = false } = {}) => {
+    setMobileMenuOpen(false);
+    if (navigateAway || typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('menu-bar') === 'open') {
+        if (!replaceOnly && window.history.state?.gsMobileMenuOpen) {
+          window.history.back();
+        } else {
+          url.searchParams.delete('menu-bar');
+          const cleanState = window.history.state ? { ...window.history.state } : {};
+          delete cleanState.gsMobileMenuOpen;
+          window.history.replaceState(
+            cleanState,
+            '',
+            url.pathname + url.search + url.hash
+          );
+        }
+      }
+    } catch {}
+  };
 
   useEffect(() => {
     if (!mobileMenuOpen || typeof document === 'undefined') return undefined;
-    const prevOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setMobileMenuOpen(false);
+      if (e.key === 'Escape') closeMobileMenu();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [mobileMenuOpen]);
@@ -176,8 +236,9 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
   const isLibrary = pathname.startsWith('/musics/library');
 
   return (
+    <>
     <header
-      className={`sticky top-0 z-40 w-full transition-colors duration-300 ${
+      className={`${isMusicHome ? 'fixed top-0 left-0 right-0' : 'relative'} z-40 w-full transition-colors duration-300 ${
         scrolled
           ? 'bg-black/40 backdrop-blur-xl border-b border-white/[0.12] shadow-lg'
           : 'bg-white/[0.04] backdrop-blur-md border-b border-white/[0.08]'
@@ -300,6 +361,18 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
             </button>
           )}
 
+          {isMusicHome && !isInstalled && (
+            <button
+              type="button"
+              onClick={promptInstall}
+              className="hidden md:flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold transition cursor-pointer shrink-0"
+              title="Install GaneshSpace Music App"
+            >
+              <Download size={14} />
+              <span>Install App</span>
+            </button>
+          )}
+
           <Link
             href="/musics/library?tab=favorites"
             className="hidden md:flex items-center justify-center w-8 h-8 rounded-lg bg-white/[0.10] hover:bg-white/[0.18] backdrop-blur-md border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-white hover:text-rose-400 transition"
@@ -307,16 +380,6 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
           >
             <Heart size={15} />
           </Link>
-
-          <button
-            type="button"
-            onClick={() => setSettingsModalOpen(true)}
-            className="hidden md:flex w-auto h-8 px-3 rounded-lg items-center justify-center gap-2 bg-white/[0.10] hover:bg-white/[0.18] backdrop-blur-md border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-white text-xs font-bold transition cursor-pointer"
-            title="Music Settings"
-          >
-            <SlidersHorizontal size={14} />
-            <span className="hidden lg:inline">Settings</span>
-          </button>
 
           {currentUser && (() => {
             const firstLetter = (
@@ -381,7 +444,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
           {/* Mobile 3-Bar Hamburger Menu Icon (< md) */}
           <button
             type="button"
-            onClick={() => setMobileMenuOpen(true)}
+            onClick={openMobileMenu}
             className="md:hidden w-8 h-8 rounded-lg flex items-center justify-center bg-white/[0.10] hover:bg-white/[0.18] backdrop-blur-md border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-white transition cursor-pointer shrink-0"
             title="Open Menu"
             aria-label="Open Navigation Menu"
@@ -398,21 +461,26 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
           {renderSearchForm(true)}
         </div>
       )}
+    </header>
+    {isMusicHome && <div className="h-12 md:h-14 w-full shrink-0" aria-hidden="true" />}
 
-      {/* Mobile Slide-Over Sidebar Drawer (Light smooth slide animation on open & close) */}
-      <div
-        aria-hidden={!mobileMenuOpen}
-        className={`md:hidden fixed inset-0 z-[120] flex justify-end transition-opacity duration-200 ease-out ${
-          mobileMenuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
-      >
+      {/* Mobile Slide-Over Sidebar Drawer (Portaled to body above player dock) */}
+      {mounted &&
+        createPortal(
+          <div
+            aria-hidden={!mobileMenuOpen}
+            style={{ zIndex: 250 }}
+            className={`md:hidden fixed inset-0 z-[250] overscroll-contain overflow-hidden flex justify-end transition-opacity duration-200 ease-out ${
+              mobileMenuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+            }`}
+          >
         <div
           className="fixed inset-0 bg-black/65 backdrop-blur-sm"
-          onClick={() => setMobileMenuOpen(false)}
+          onClick={() => closeMobileMenu()}
         />
         <aside
           aria-label="Mobile Navigation"
-          className={`relative z-10 w-[82vw] max-w-[320px] h-[100dvh] bg-[#121212] border-l border-white/10 shadow-2xl flex flex-col justify-between overflow-y-auto transform transition-transform duration-200 ease-out ${
+          className={`relative z-10 w-[82vw] max-w-[320px] h-[100dvh] bg-[#121212] border-l border-white/10 shadow-2xl flex flex-col justify-between overflow-y-auto overscroll-contain transform transition-transform duration-200 ease-out ${
             mobileMenuOpen ? 'translate-x-0' : 'translate-x-full'
           }`}
         >
@@ -421,7 +489,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
               <div className="flex items-center justify-between px-4 py-4 border-b border-white/10">
                 <Link
                   href="/musics"
-                  onClick={() => setMobileMenuOpen(false)}
+                  onClick={() => closeMobileMenu({ navigateAway: true })}
                   className="flex items-center gap-2.5"
                 >
                   <BrandLogo size={28} />
@@ -431,7 +499,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                 </Link>
                 <button
                   type="button"
-                  onClick={() => setMobileMenuOpen(false)}
+                  onClick={() => closeMobileMenu()}
                   className="p-2 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
                   aria-label="Close Menu"
                 >
@@ -544,7 +612,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                 <button
                   type="button"
                   onClick={() => {
-                    setMobileMenuOpen(false);
+                    closeMobileMenu({ replaceOnly: true });
                     setSettingsModalOpen(true);
                   }}
                   className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-neutral-200 hover:bg-white/[0.07] hover:text-white transition text-left cursor-pointer"
@@ -557,7 +625,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                   <button
                     type="button"
                     onClick={() => {
-                      setMobileMenuOpen(false);
+                      closeMobileMenu({ replaceOnly: true });
                       setIsExpanded(true);
                     }}
                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-[#1ed760] bg-[#1ed760]/10 hover:bg-[#1ed760]/20 transition text-left cursor-pointer"
@@ -622,6 +690,23 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                   <Mail size={17} />
                   <span>Contact Us</span>
                 </Link>
+
+                {!isInstalled && (
+                  <>
+                    <div className="my-2 border-t border-white/10" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeMobileMenu({ replaceOnly: true });
+                        promptInstall();
+                      }}
+                      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-[#1ed760] hover:bg-[#1ed760]/15 transition cursor-pointer text-left"
+                    >
+                      <Download size={17} />
+                      <span>Install App</span>
+                    </button>
+                  </>
+                )}
               </nav>
             </div>
 
@@ -643,7 +728,9 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
               </div>
             )}
           </aside>
-        </div>
-    </header>
+        </div>,
+        document.body
+      )}
+    </>
   );
 }

@@ -139,6 +139,21 @@ function SongDetailsContent() {
   const hasMoreArtists = artistsList.length > 3;
   const primaryArtistInitial = (artistsList[0]?.name || 'G').charAt(0).toUpperCase();
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    if (song?.title) {
+      const artistText = (song.primaryArtistsText || artistsList.map((a) => a.name).filter(Boolean).join(', ')).trim();
+      document.title = artistText
+        ? `${song.title} - ${artistText} | GaneshSpace Music`
+        : `${song.title} | GaneshSpace Music`;
+    } else {
+      document.title = 'GaneshSpace Music - Music Player';
+    }
+    return () => {
+      document.title = 'GaneshSpace Music - Music Player';
+    };
+  }, [song, artistsList]);
+
   const isCurrent = Boolean(song && currentTrack?.id === song.id);
   const isFav = Boolean(song && favoriteIds.has(song.id));
   const palette = useDominantColor(song?.image || '');

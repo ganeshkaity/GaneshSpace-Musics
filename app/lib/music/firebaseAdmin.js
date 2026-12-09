@@ -10,8 +10,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-let cachedToken = null;
-let cachedTokenExp = 0;
+const scopedTokenCache = new Map();
 
 function base64UrlEncode(str) {
   return Buffer.from(str)
@@ -59,21 +58,22 @@ export function getServiceAccountConfig() {
   return null;
 }
 
-export async function getFirestoreAccessToken() {
+export async function getScopedAccessToken(scope = 'https://www.googleapis.com/auth/datastore') {
   const now = Math.floor(Date.now() / 1000);
-  if (cachedToken && now < cachedTokenExp - 120) {
-    return { token: cachedToken, projectId: getServiceAccountConfig()?.project_id };
-  }
-
   const serviceAccount = getServiceAccountConfig();
   if (!serviceAccount?.client_email || !serviceAccount?.private_key || !serviceAccount?.project_id) {
     return null;
   }
 
+  const cached = scopedTokenCache.get(scope);
+  if (cached && now < cached.exp - 120) {
+    return { token: cached.token, projectId: serviceAccount.project_id };
+  }
+
   const header = { alg: 'RS256', typ: 'JWT' };
   const claimSet = {
     iss: serviceAccount.client_email,
-    scope: 'https://www.googleapis.com/auth/datastore',
+    scope,
     aud: 'https://oauth2.googleapis.com/token',
     exp: now + 3600,
     iat: now,
@@ -102,9 +102,18 @@ export async function getFirestoreAccessToken() {
 
   if (!res.ok) return null;
   const data = await res.json();
-  cachedToken = data.access_token;
-  cachedTokenExp = now + Number(data.expires_in || 3600);
-  return { token: cachedToken, projectId: serviceAccount.project_id };
+  const token = data.access_token;
+  const exp = now + Number(data.expires_in || 3600);
+  scopedTokenCache.set(scope, { token, exp });
+  return { token, projectId: serviceAccount.project_id };
+}
+
+export async function getFirestoreAccessToken() {
+  return getScopedAccessToken('https://www.googleapis.com/auth/datastore');
+}
+
+export async function getMessagingAccessToken() {
+  return getScopedAccessToken('https://www.googleapis.com/auth/firebase.messaging');
 }
 
 export function toFirestoreValue(val) {
@@ -241,6 +250,17 @@ export async function firestoreQueryCollection(collectionId, { orderByField, dir
 /**
  * ISO Week key e.g. '2026-W50' and Date key '2026-12-09'
  */
+export async function firestoreDeleteDoc(docPath) {
+  const auth = await getFirestoreAccessToken();
+  if (!auth) return false;
+  const url = `https://firestore.googleapis.com/v1/projects/${auth.projectId}/databases/(default)/documents/${docPath}`;
+  const res = await fetch(url, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${auth.token}` },
+  });
+  return res.ok;
+}
+
 export function getTimeBucketKeys(date = new Date()) {
   const dailyKey = date.toISOString().slice(0, 10);
   const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));

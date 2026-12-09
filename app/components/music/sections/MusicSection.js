@@ -11,6 +11,9 @@ export default function MusicSection({
   icon: Icon = null,
   seeAllHref = '',
   enableExpandToggle = false,
+  rows = 1,
+  expandedGridClass = 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 [&>*]:!w-full',
+  horizontalClass = '',
   headerRight = null,
   onLoadMore = null,
   hasMore = false,
@@ -104,7 +107,7 @@ export default function MusicSection({
 
       {expandedGrid ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 [&>*]:!w-full">
+          <div className={`grid ${expandedGridClass}`}>
             {children}
           </div>
           {onLoadMore && hasMore && (
@@ -124,7 +127,11 @@ export default function MusicSection({
         <div
           ref={scrollRef}
           onScroll={handleHorizontalScroll}
-          className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar smooth-scroll-gpu pb-2 -mx-1 px-1"
+          className={
+            rows === 2
+              ? `grid grid-flow-col grid-rows-2 auto-cols-[180px] sm:auto-cols-[205px] gap-3 overflow-x-auto no-scrollbar smooth-scroll-gpu pb-2 -mx-1 px-1 ${horizontalClass}`
+              : `flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar smooth-scroll-gpu pb-2 -mx-1 px-1 ${horizontalClass}`
+          }
         >
           {children}
           {loadingMore && (loadingMoreNodes || defaultMoreSkeletons)}
