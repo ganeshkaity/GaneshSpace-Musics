@@ -165,7 +165,7 @@ function MusicsHomeContent() {
     followedArtists,
     playAlbumOrPlaylist,
   } = useMusicPlayer();
-  const { isInstalled, promptInstall } = usePwaInstall();
+  const { isInstalled, installReady, promptInstall } = usePwaInstall();
 
   const [selectedLang, setSelectedLang] = useState(settings.preferredLanguage || 'hindi');
   const [homeData, setHomeData] = useState(null);
@@ -868,7 +868,7 @@ function MusicsHomeContent() {
                 Personalized streaming, lossless artwork matching, synced lyrics, custom playlists,
                 and uninterrupted radio playback across devices.
               </p>
-              {!isInstalled && (
+              {installReady && !isInstalled && (
                 <button
                   type="button"
                   onClick={promptInstall}

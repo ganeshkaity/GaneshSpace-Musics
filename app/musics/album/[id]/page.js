@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
+  Home,
   MoreVertical,
   Play,
   Pause,
@@ -238,17 +239,29 @@ function AlbumDetailsContent() {
         </div>
       ) : (
         <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4 md:pt-6 flex-1 md:min-h-0 flex flex-col gap-5">
-          {/* Top Navigation Bar (Back + Search + 3-Dot Options) */}
+          {/* Top Navigation Bar (Back + Home + Search + 3-Dot Options) */}
           <div className="flex items-center justify-between gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => (window.history.length > 1 ? router.back() : router.push('/musics'))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/35 hover:bg-black/55 backdrop-blur-md border border-white/10 text-xs font-bold text-white transition cursor-pointer shrink-0"
-              title="Back"
-            >
-              <ArrowLeft size={15} />
-              <span>Back</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => (window.history.length > 1 ? router.back() : router.push('/musics'))}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/35 hover:bg-black/55 backdrop-blur-md border border-white/10 text-xs font-bold text-white transition cursor-pointer shrink-0"
+                title="Back"
+              >
+                <ArrowLeft size={15} />
+                <span>Back</span>
+              </button>
+
+              <Link
+                href="/musics"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/35 hover:bg-black/55 backdrop-blur-md border border-white/10 text-xs font-bold text-white hover:text-[#1ed760] transition cursor-pointer shrink-0"
+                title="Go to Home"
+                aria-label="Go to Home"
+              >
+                <Home size={15} />
+                <span>Home</span>
+              </Link>
+            </div>
 
             <div className="flex items-center gap-2 relative z-20">
               <button

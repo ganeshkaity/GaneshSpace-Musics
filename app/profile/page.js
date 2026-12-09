@@ -38,7 +38,7 @@ function ProfilePageContent() {
   const searchParams = useSearchParams();
   const { currentUser, userProfile, updateUserProfile, logout } = useAuth();
   const { favorites, playlists, recentlyPlayed, followedArtists } = useMusicPlayer();
-  const { isInstalled, promptInstall } = usePwaInstall();
+  const { isInstalled, installReady, promptInstall } = usePwaInstall();
 
   const isEditOpen = searchParams?.get('edit_profile') === 'true';
 
@@ -332,7 +332,7 @@ function ProfilePageContent() {
             </button>
           </div>
 
-          {!isInstalled && (
+          {installReady && !isInstalled && (
             <div className="pt-1">
               <button
                 type="button"

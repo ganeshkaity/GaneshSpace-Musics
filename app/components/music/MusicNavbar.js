@@ -26,12 +26,14 @@ import {
   Trash2,
   Mail,
   Download,
+  Mic,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../context/MusicPlayerContext';
 import { useAuth } from '../../context/AuthContext';
 import { usePwaInstall } from '../../context/PwaInstallContext';
 import BrandLogo from './BrandLogo';
 import SearchSuggestionsDropdown, { useSearchAutocomplete } from './SearchSuggestionsDropdown';
+import VoiceSearchModal from './VoiceSearchModal';
 
 export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
   const router = useRouter();
@@ -40,13 +42,14 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
   const { currentUser, userProfile, logout } = useAuth();
   const uid = currentUser?.uid || '';
   const { settings, setSettingsModalOpen, currentTrack, isPlaying, setIsExpanded, clearQueue } = useMusicPlayer();
-  const { isInstalled, promptInstall } = usePwaInstall();
+  const { isInstalled, installReady, promptInstall } = usePwaInstall();
 
   const [query, setQuery] = useState(initialQuery);
   const [focused, setFocused] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -170,6 +173,9 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
     recordSearch(clean);
     setFocused(false);
     setMobileSearchOpen(false);
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     router.push(`/musics/search?q=${encodeURIComponent(clean)}`);
   };
 
@@ -184,7 +190,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
       >
         <Search
           size={15}
-          className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400 group-focus-within:text-[#1ed760] transition-colors pointer-events-none"
+          className="absolute left-3.5 top-1/2 -translate-y-1/2 z-10 text-neutral-400 group-focus-within:text-[#1ed760] transition-colors pointer-events-none"
         />
         <input
           type="text"
@@ -199,13 +205,28 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
           placeholder="What do you want to listen to?"
           className="w-full pl-10 pr-9 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.13] focus:bg-white/[0.16] border border-white/[0.15] focus:border-[#1ed760]/60 text-xs sm:text-sm text-white placeholder-neutral-300/75 focus:outline-none transition-all backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]"
         />
-        {query && (
+        {query ? (
           <button
             type="button"
             onClick={() => setQuery('')}
             className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded text-neutral-400 hover:text-white cursor-pointer"
+            aria-label="Clear search"
           >
             <X size={13} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setFocused(false);
+              setVoiceModalOpen(true);
+            }}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-neutral-300 hover:text-[#1ed760] transition cursor-pointer"
+            title="Voice Search"
+            aria-label="Voice Search"
+          >
+            <Mic size={15} />
           </button>
         )}
       </form>
@@ -245,18 +266,30 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
       }`}
     >
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-12 md:h-14 flex items-center justify-between gap-3 md:gap-6">
-        {/* LEFT: Step Back Button (hidden on / and /musics) + Crisp Editorial Brand */}
-        <div className="flex items-center gap-3 md:gap-4 shrink-0">
+        {/* LEFT: Step Back + Home Buttons (hidden on / and /musics) + Crisp Editorial Brand */}
+        <div className="flex items-center gap-2.5 md:gap-3.5 shrink-0">
           {!isMusicHome && (
-            <button
-              type="button"
-              onClick={handleStepBack}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.10] hover:bg-white/[0.18] backdrop-blur-md border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-xs font-bold text-white transition cursor-pointer shrink-0 active:scale-95"
-              title="Go Back"
-            >
-              <ArrowLeft size={14} />
-              <span>Back</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleStepBack}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.10] hover:bg-white/[0.18] backdrop-blur-md border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-xs font-bold text-white transition cursor-pointer shrink-0 active:scale-95"
+                title="Go Back"
+              >
+                <ArrowLeft size={14} />
+                <span>Back</span>
+              </button>
+
+              <Link
+                href="/musics"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.10] hover:bg-white/[0.18] backdrop-blur-md border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-xs font-bold text-white hover:text-[#1ed760] transition cursor-pointer shrink-0 active:scale-95"
+                title="Go to Home"
+                aria-label="Go to Home"
+              >
+                <Home size={14} />
+                <span>Home</span>
+              </Link>
+            </div>
           )}
 
           <Link
@@ -361,7 +394,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
             </button>
           )}
 
-          {isMusicHome && !isInstalled && (
+          {isMusicHome && installReady && !isInstalled && (
             <button
               type="button"
               onClick={promptInstall}
@@ -691,7 +724,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                   <span>Contact Us</span>
                 </Link>
 
-                {!isInstalled && (
+                {installReady && !isInstalled && (
                   <>
                     <div className="my-2 border-t border-white/10" />
                     <button
@@ -731,6 +764,15 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
         </div>,
         document.body
       )}
+
+      <VoiceSearchModal
+        isOpen={voiceModalOpen}
+        onClose={() => setVoiceModalOpen(false)}
+        onResult={(spoken) => {
+          setQuery(spoken);
+          submitSearch(spoken);
+        }}
+      />
     </>
   );
 }

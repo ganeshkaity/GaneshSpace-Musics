@@ -13,6 +13,7 @@ import {
   Pause,
   Sparkles,
   X,
+  Mic,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useMusicPlayer } from '../../context/MusicPlayerContext';
@@ -21,6 +22,7 @@ import { MOOD_DISCOVERY_ITEMS, SUPPORTED_LANGUAGES } from '../../types/music';
 import { formatCompactCount } from '../../lib/music/matchers';
 import MusicNavbar from '../../components/music/MusicNavbar';
 import SearchSuggestionsDropdown, { useSearchAutocomplete } from '../../components/music/SearchSuggestionsDropdown';
+import VoiceSearchModal from '../../components/music/VoiceSearchModal';
 import TrackRow from '../../components/music/cards/TrackRow';
 import AlbumCard from '../../components/music/cards/AlbumCard';
 import ArtistCircleCard from '../../components/music/cards/ArtistCircleCard';
@@ -82,6 +84,7 @@ function MusicSearchContent() {
   const [results, setResults] = useState(null);
   const [loading, setLoading] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
 
   const searchInputRef = useRef(null);
 
@@ -117,6 +120,10 @@ function MusicSearchContent() {
   useEffect(() => {
     setQuery(initialQ);
     setDebouncedQuery(initialQ);
+    if (initialQ) {
+      setInputFocused(false);
+      searchInputRef.current?.blur();
+    }
   }, [initialQ]);
 
   useEffect(() => {
@@ -219,6 +226,7 @@ function MusicSearchContent() {
           <div className="flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
               <form
+                className="relative"
                 onSubmit={(e) => {
                   e.preventDefault();
                   const clean = query.trim();
@@ -232,12 +240,12 @@ function MusicSearchContent() {
               >
                 <Search
                   size={18}
-                  className="absolute left-4 top-1/2 -translate-y-1/2 text-[#1ed760] pointer-events-none"
+                  className="absolute left-4 top-1/2 -translate-y-1/2 z-10 text-[#1ed760] pointer-events-none"
                 />
                 <input
                   ref={searchInputRef}
                   type="text"
-                  autoFocus
+                  autoFocus={!initialQ}
                   value={query}
                   onFocus={() => setInputFocused(true)}
                   onBlur={() => setTimeout(() => setInputFocused(false), 180)}
@@ -248,7 +256,7 @@ function MusicSearchContent() {
                   placeholder="Search songs, artists, albums, playlists..."
                   className="w-full pl-11 pr-10 py-3.5 rounded-full bg-black/35 hover:bg-black/45 focus:bg-black/60 border border-[#1ed760]/35 focus:border-[#1ed760] shadow-[0_10px_30px_rgba(0,0,0,0.35)] text-sm text-white placeholder-neutral-300/70 focus:outline-none transition-all backdrop-blur-md"
                 />
-                {query && (
+                {query ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -261,6 +269,20 @@ function MusicSearchContent() {
                     aria-label="Clear search"
                   >
                     <X size={15} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setInputFocused(false);
+                      setVoiceModalOpen(true);
+                    }}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-neutral-300 hover:text-[#1ed760] hover:bg-white/10 transition cursor-pointer"
+                    title="Voice Search"
+                    aria-label="Voice Search"
+                  >
+                    <Mic size={16} />
                   </button>
                 )}
               </form>
@@ -614,6 +636,18 @@ function MusicSearchContent() {
           </div>
         )}
       </main>
+
+      <VoiceSearchModal
+        isOpen={voiceModalOpen}
+        onClose={() => setVoiceModalOpen(false)}
+        onResult={(spoken) => {
+          setQuery(spoken);
+          setDebouncedQuery(spoken);
+          setPage(1);
+          recordSearch(spoken);
+          setInputFocused(false);
+        }}
+      />
     </div>
   );
 }

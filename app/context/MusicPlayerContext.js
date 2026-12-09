@@ -28,6 +28,14 @@ import { fetchAlgorithmicQueue, getNormalizedTitleKey } from '../lib/music/queue
 const MusicPlayerContext = createContext(null);
 
 const getPlayerStorageKey = (uid) => (uid ? `gs_music_player_state_v1_${uid}` : '');
+const PLAYBACK_SPEED_STORAGE_KEY = 'gs_music_playback_speed_v1';
+
+function clampPlaybackRate(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 1;
+  const clamped = Math.min(10, Math.max(0.25, num));
+  return Math.round(clamped * 100) / 100;
+}
 
 export function useMusicPlayer() {
   const ctx = useContext(MusicPlayerContext);
@@ -147,6 +155,9 @@ export function MusicPlayerProvider({ children }) {
   const settingsRef = useRef(DEFAULT_MUSIC_SETTINGS);
   const shuffleRef = useRef(false);
   const repeatModeRef = useRef('off');
+  const playbackRateRef = useRef(1);
+  const isPlayingRef = useRef(false);
+  const pausedByVoiceRef = useRef(false);
   const scheduleRetryAndNextRef = useRef(null);
   const lastMediaPosSyncRef = useRef(0);
 
@@ -160,6 +171,7 @@ export function MusicPlayerProvider({ children }) {
   const [isMuted, setIsMuted] = useState(false);
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState('off'); // 'off' | 'all' | 'one'
+  const [playbackRate, setPlaybackRateState] = useState(1);
   const [isExpanded, setIsExpandedState] = useState(false);
   const isExpandedRef = useRef(false);
   const [isLyricsFullscreen, setIsLyricsFullscreenState] = useState(false);
@@ -213,7 +225,24 @@ export function MusicPlayerProvider({ children }) {
     settingsRef.current = settings;
     shuffleRef.current = shuffle;
     repeatModeRef.current = repeatMode;
-  }, [currentTrack, effectiveSource, uid, settings, shuffle, repeatMode]);
+    playbackRateRef.current = playbackRate;
+    isPlayingRef.current = isPlaying;
+  }, [currentTrack, effectiveSource, uid, settings, shuffle, repeatMode, playbackRate, isPlaying]);
+
+  // Restore saved playback speed on mount before/outside auth restore
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const savedSpeed = window.localStorage.getItem(PLAYBACK_SPEED_STORAGE_KEY);
+      if (savedSpeed !== null) {
+        const rate = clampPlaybackRate(savedSpeed);
+        playbackRateRef.current = rate;
+        setPlaybackRateState(rate);
+      }
+    } catch {
+      // Ignore storage read error
+    }
+  }, []);
 
   const reloadUserLibrary = useCallback(async (targetUid) => {
     if (!targetUid) return;
@@ -334,6 +363,11 @@ export function MusicPlayerProvider({ children }) {
             if (typeof saved.isMuted === 'boolean') setIsMuted(saved.isMuted);
             if (typeof saved.shuffle === 'boolean') setShuffle(saved.shuffle);
             if (saved.repeatMode) setRepeatMode(saved.repeatMode);
+            if (typeof saved.playbackRate === 'number') {
+              const rate = clampPlaybackRate(saved.playbackRate);
+              playbackRateRef.current = rate;
+              setPlaybackRateState(rate);
+            }
           }
         } catch {
           // Ignore corrupt cache
@@ -382,12 +416,13 @@ export function MusicPlayerProvider({ children }) {
           isMuted,
           shuffle,
           repeatMode,
+          playbackRate,
         })
       );
     } catch {
       // Ignore storage errors
     }
-  }, [uid, queue, queueIndex, Math.floor(currentTime / 5), volume, isMuted, shuffle, repeatMode]);
+  }, [uid, queue, queueIndex, Math.floor(currentTime / 5), volume, isMuted, shuffle, repeatMode, playbackRate]);
 
   // Sync Audio volume & mute
   useEffect(() => {
@@ -395,6 +430,19 @@ export function MusicPlayerProvider({ children }) {
     if (!audio) return;
     audio.volume = isMuted ? 0 : Math.min(1, Math.max(0, volume));
   }, [volume, isMuted]);
+
+  // Sync Audio playbackRate live and enforce pitch preservation
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    try {
+      audio.playbackRate = playbackRate;
+      if ('preservesPitch' in audio) audio.preservesPitch = true;
+    } catch {
+      // Ignore unsupported extreme speed errors
+    }
+    syncMediaSessionPositionState(audio);
+  }, [playbackRate]);
 
   const enrichMissingStreamIfNeeded = useCallback(async (song, forceRefresh = false) => {
     if (!song) return song;
@@ -491,6 +539,7 @@ export function MusicPlayerProvider({ children }) {
   // so mobile browsers do not drop background playback between songs when the screen is off.
   const startTrackInAudio = useCallback((song) => {
     if (!song) return Promise.resolve();
+    pausedByVoiceRef.current = false;
     clearPlaybackRetryTimers();
     const attemptId = ++playbackAttemptIdRef.current;
     trackStartedPlayingRef.current = false;
@@ -521,10 +570,17 @@ export function MusicPlayerProvider({ children }) {
         if (audio.src !== srcUrl) {
           audio.src = srcUrl;
         }
+        try {
+          audio.playbackRate = playbackRateRef.current || 1;
+          if ('preservesPitch' in audio) audio.preservesPitch = true;
+        } catch {}
         const playPromise = audio.play();
         return Promise.resolve(playPromise)
           .then(() => {
             if (attemptId !== playbackAttemptIdRef.current) return;
+            try {
+              audio.playbackRate = playbackRateRef.current || 1;
+            } catch {}
             trackStartedPlayingRef.current = true;
             consecutiveFailCountRef.current = 0;
             clearPlaybackRetryTimers();
@@ -1037,6 +1093,7 @@ export function MusicPlayerProvider({ children }) {
   }, [startTrackInAudio]);
 
   const togglePlayPause = useCallback(async () => {
+    pausedByVoiceRef.current = false;
     const audio = audioRef.current;
     if (!currentTrack) return;
     if (!audio || !audio.src) {
@@ -1084,6 +1141,68 @@ export function MusicPlayerProvider({ children }) {
   const cycleRepeat = useCallback(() => {
     setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'));
   }, []);
+
+  const setPlaybackRate = useCallback((nextRate) => {
+    const clamped = clampPlaybackRate(nextRate);
+    playbackRateRef.current = clamped;
+    setPlaybackRateState(clamped);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(PLAYBACK_SPEED_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    const audio = audioRef.current;
+    if (audio) {
+      try {
+        audio.playbackRate = clamped;
+        if ('preservesPitch' in audio) audio.preservesPitch = true;
+      } catch {}
+      syncMediaSessionPositionState(audio);
+    }
+  }, []);
+
+  const pauseForVoiceInput = useCallback(() => {
+    const audio = audioRef.current;
+    if (!isPlayingRef.current && (!audio || audio.paused)) return;
+    pausedByVoiceRef.current = true;
+    clearPlaybackRetryTimers();
+    playbackAttemptIdRef.current += 1;
+    if (audio && !audio.paused) {
+      audio.pause();
+    }
+    setIsPlaying(false);
+    setIsBuffering(false);
+  }, [clearPlaybackRetryTimers]);
+
+  const resumeAfterVoiceInput = useCallback(async () => {
+    if (!pausedByVoiceRef.current) return;
+    pausedByVoiceRef.current = false;
+    const audio = audioRef.current;
+    const activeTrack = currentTrackRef.current;
+    if (!activeTrack) return;
+    if (!audio || !audio.src) {
+      await startTrackInAudio(activeTrack);
+      return;
+    }
+    try {
+      try {
+        audio.playbackRate = playbackRateRef.current || 1;
+        if ('preservesPitch' in audio) audio.preservesPitch = true;
+      } catch {}
+      await audio.play();
+      trackStartedPlayingRef.current = true;
+      consecutiveFailCountRef.current = 0;
+      clearPlaybackRetryTimers();
+      setPlaybackError('');
+      setIsPlaying(true);
+      setIsBuffering(false);
+      syncMediaSessionPositionState(audio);
+    } catch {
+      // Ignore autoplay blocks if browser rejects async resume
+    }
+  }, [startTrackInAudio, clearPlaybackRetryTimers]);
 
   const setSleepTimer = useCallback((minutes) => {
     const mins = Number(minutes) || 0;
@@ -1152,6 +1271,10 @@ export function MusicPlayerProvider({ children }) {
     };
 
     const onLoadedMeta = () => {
+      try {
+        audio.playbackRate = playbackRateRef.current || 1;
+        if ('preservesPitch' in audio) audio.preservesPitch = true;
+      } catch {}
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
         syncMediaSessionPositionState(audio);
@@ -1167,6 +1290,11 @@ export function MusicPlayerProvider({ children }) {
     const onWaiting = () => setIsBuffering(true);
     const onCanPlay = () => setIsBuffering(false);
     const onPlaying = () => {
+      try {
+        if (audio.playbackRate !== (playbackRateRef.current || 1)) {
+          audio.playbackRate = playbackRateRef.current || 1;
+        }
+      } catch {}
       trackStartedPlayingRef.current = true;
       consecutiveFailCountRef.current = 0;
       clearPlaybackRetryTimers();
@@ -1388,6 +1516,10 @@ export function MusicPlayerProvider({ children }) {
     toggleMute,
     toggleShuffle,
     cycleRepeat,
+    playbackRate,
+    setPlaybackRate,
+    pauseForVoiceInput,
+    resumeAfterVoiceInput,
     settings,
     saveSettings: handleSaveSettings,
     favorites,

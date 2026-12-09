@@ -35,6 +35,9 @@ import {
   Download,
   Languages,
   RefreshCw,
+  Gauge,
+  User,
+  ChevronRight,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import { useAuth } from '../../../context/AuthContext';
@@ -82,6 +85,8 @@ export default function GlobalMusicPlayer() {
     toggleMute,
     toggleShuffle,
     cycleRepeat,
+    playbackRate,
+    setPlaybackRate,
     favoriteIds,
     toggleFavorite,
     openPlaylistPicker,
@@ -95,6 +100,8 @@ export default function GlobalMusicPlayer() {
   // Overlay popovers / drawers
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showTimerMenu, setShowTimerMenu] = useState(false);
+  const [showSpeedModal, setShowSpeedModal] = useState(false);
+  const [showArtistsModal, setShowArtistsModal] = useState(false);
   const [showVolumePopover, setShowVolumePopover] = useState(false);
   const [showQueueSheet, setShowQueueSheet] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
@@ -118,9 +125,35 @@ export default function GlobalMusicPlayer() {
   const [floatingPos, setFloatingPos] = useState({ x: 16, y: 120 });
   const dragStateRef = useRef({ dragging: false, offsetX: 0, offsetY: 0 });
 
+  const playerArtistsList = useMemo(() => {
+    if (!currentTrack) return [];
+    if (Array.isArray(currentTrack.artists) && currentTrack.artists.length > 0) {
+      const seen = new Set();
+      return currentTrack.artists.filter((a) => {
+        const key = String(a?.id || a?.name || '').toLowerCase();
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+    const raw = String(currentTrack.primaryArtistsText || currentTrack.subtitle || '').trim();
+    if (!raw) return [];
+    return raw
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean)
+      .map((name) => ({
+        id: name,
+        name,
+        image: '',
+      }));
+  }, [currentTrack]);
+
   const navigateFromPlayer = (href) => {
     setShowMoreMenu(false);
     setShowQueueSheet(false);
+    setShowArtistsModal(false);
+    setShowSpeedModal(false);
     setIsExpanded(false, { skipHistory: true });
     router.push(href);
   };
@@ -808,23 +841,42 @@ export default function GlobalMusicPlayer() {
                       </button>
                     )}
 
-                    {(currentTrack.artists?.[0]?.id || currentTrack.primaryArtistsText) && (
+                    {playerArtistsList.length > 0 && (
                       <button
                         type="button"
-                        onClick={() =>
-                          navigateFromPlayer(
-                            `/musics/artist/${encodeURIComponent(
-                              currentTrack.artists?.[0]?.id ||
-                                currentTrack.primaryArtistsText.split(',')[0].trim()
-                            )}`
-                          )
-                        }
+                        onClick={() => {
+                          if (playerArtistsList.length > 1) {
+                            setShowMoreMenu(false);
+                            setShowArtistsModal(true);
+                          } else {
+                            navigateFromPlayer(
+                              `/musics/artist/${encodeURIComponent(
+                                playerArtistsList[0].id || playerArtistsList[0].name
+                              )}`
+                            );
+                          }
+                        }}
                         className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/10 font-semibold text-white text-left cursor-pointer"
                       >
                         <Radio size={14} className="text-sky-400" />
-                        <span>View Artist</span>
+                        <span>{playerArtistsList.length > 1 ? 'View Artists' : 'View Artist'}</span>
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setShowSpeedModal(true);
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 font-semibold text-white text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Gauge size={14} className="text-[#1ed760]" />
+                        <span>Playback Speed</span>
+                      </span>
+                      <span className="text-[11px] font-bold text-[#1ed760]">{playbackRate}x</span>
+                    </button>
 
                     <button
                       type="button"
@@ -957,41 +1009,36 @@ export default function GlobalMusicPlayer() {
                     >
                       {currentTrack.title}
                     </button>
-                    <p className="text-xs sm:text-sm text-white/75 truncate mt-0.5">
-                      {currentTrack.artists?.length > 0
-                        ? currentTrack.artists.map((a, idx) => (
-                            <React.Fragment key={a.id || a.name}>
-                              {idx > 0 && ', '}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  navigateFromPlayer(`/musics/artist/${encodeURIComponent(a.id || a.name)}`)
-                                }
-                                className="hover:text-white hover:underline cursor-pointer inline"
-                              >
-                                {a.name}
-                              </button>
-                            </React.Fragment>
-                          ))
-                        : String(currentTrack.primaryArtistsText || '')
-                            .split(',')
-                            .map((s) => s.trim())
-                            .filter(Boolean)
-                            .map((artistName, idx) => (
-                              <React.Fragment key={artistName}>
-                                {idx > 0 && ', '}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    navigateFromPlayer(`/musics/artist/${encodeURIComponent(artistName)}`)
-                                  }
-                                  className="hover:text-white hover:underline cursor-pointer inline"
-                                >
-                                  {artistName}
-                                </button>
-                              </React.Fragment>
-                            ))}
-                    </p>
+                    {playerArtistsList.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (playerArtistsList.length === 1) {
+                            navigateFromPlayer(
+                              `/musics/artist/${encodeURIComponent(
+                                playerArtistsList[0].id || playerArtistsList[0].name
+                              )}`
+                            );
+                          } else {
+                            setShowArtistsModal(true);
+                          }
+                        }}
+                        className="text-xs sm:text-sm text-white/75 hover:text-[#1ed760] hover:underline truncate block mt-0.5 text-left max-w-full transition cursor-pointer"
+                        title={
+                          playerArtistsList.length === 1
+                            ? `Open ${playerArtistsList[0].name}`
+                            : 'View all artists'
+                        }
+                      >
+                        {playerArtistsList.map((a) => a.name).join(', ')}
+                      </button>
+                    ) : (
+                      currentTrack.primaryArtistsText && (
+                        <p className="text-xs sm:text-sm text-white/75 truncate mt-0.5">
+                          {currentTrack.primaryArtistsText}
+                        </p>
+                      )
+                    )}
                   </div>
 
                   {/* Favorite Heart + Add to Playlist */}
@@ -1399,6 +1446,193 @@ export default function GlobalMusicPlayer() {
                       </React.Fragment>
                     );
                   })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* PLAYBACK SPEED MODAL (0.25x - 10x, saved in cache) */}
+          {showSpeedModal && (
+            <div
+              className="fixed inset-0 z-[125] bg-black/75 backdrop-blur-md flex flex-col justify-end sm:justify-center sm:p-6"
+              onClick={() => setShowSpeedModal(false)}
+              data-no-gesture="true"
+            >
+              <div
+                className="w-full max-w-md mx-auto bg-[#141720] rounded-t-3xl sm:rounded-3xl border border-white/15 p-5 sm:p-6 shadow-2xl space-y-5"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-lg bg-[#1ed760]/15 text-[#1ed760] flex items-center justify-center shrink-0">
+                      <Gauge size={16} />
+                    </span>
+                    <div>
+                      <h4 className="text-sm font-extrabold text-white">Playback Speed</h4>
+                      <p className="text-[11px] text-neutral-400">Saved for next songs and sessions</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSpeedModal(false)}
+                    className="p-1.5 rounded-full bg-white/5 hover:bg-white/15 text-white cursor-pointer"
+                    aria-label="Close playback speed modal"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                {/* Current Speed + Fine Controls */}
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setPlaybackRate(Math.max(0.25, playbackRate - 0.25))}
+                    disabled={playbackRate <= 0.25}
+                    className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-bold text-white disabled:opacity-40 transition cursor-pointer"
+                  >
+                    -0.25x
+                  </button>
+                  <div className="text-center">
+                    <span className="text-3xl font-black tracking-tight text-[#1ed760]">
+                      {playbackRate}x
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPlaybackRate(Math.min(10, playbackRate + 0.25))}
+                    disabled={playbackRate >= 10}
+                    className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-bold text-white disabled:opacity-40 transition cursor-pointer"
+                  >
+                    +0.25x
+                  </button>
+                </div>
+
+                {/* Slider 0.25x to 10x */}
+                <div className="space-y-1.5">
+                  <input
+                    type="range"
+                    min={0.25}
+                    max={10}
+                    step={0.25}
+                    value={playbackRate}
+                    onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                    className="w-full accent-[#1ed760] cursor-pointer h-1.5"
+                    aria-label="Playback speed slider"
+                  />
+                  <div className="flex items-center justify-between text-[10px] font-mono text-neutral-400">
+                    <span>0.25x</span>
+                    <span>1x</span>
+                    <span>5x</span>
+                    <span>10x</span>
+                  </div>
+                </div>
+
+                {/* Quick Presets up to 10x */}
+                <div className="grid grid-cols-5 gap-2">
+                  {[0.5, 0.75, 1, 1.25, 1.5, 2, 3, 5, 8, 10].map((preset) => {
+                    const active = Math.abs(playbackRate - preset) < 0.001;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setPlaybackRate(preset)}
+                        className={`py-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#1ed760] text-black border-[#1ed760]'
+                            : 'bg-white/5 hover:bg-white/10 text-neutral-200 border-white/10'
+                        }`}
+                      >
+                        {preset}x
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPlaybackRate(1)}
+                    className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-bold text-white transition cursor-pointer"
+                  >
+                    Reset (1x)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSpeedModal(false)}
+                    className="px-5 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold transition cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ALL ARTISTS MODAL (When track has more than 1 artist) */}
+          {showArtistsModal && playerArtistsList.length > 1 && (
+            <div
+              className="fixed inset-0 z-[125] bg-black/75 backdrop-blur-md flex items-end sm:items-center justify-center sm:p-4"
+              onClick={() => setShowArtistsModal(false)}
+              data-no-gesture="true"
+            >
+              <div
+                className="w-full sm:max-w-md bg-[#181818] border-t sm:border border-white/15 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden text-white max-h-[80dvh] flex flex-col"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-base font-black text-white">Artists</h3>
+                    <p className="text-[11px] text-neutral-400 truncate max-w-[260px]">
+                      {currentTrack.title}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowArtistsModal(false)}
+                    className="p-2 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                    aria-label="Close Artists Modal"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="p-3 overflow-y-auto no-scrollbar divide-y divide-white/[0.06]">
+                  {playerArtistsList.map((artist, idx) => (
+                    <button
+                      key={`player-art-${artist.id || artist.name}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        navigateFromPlayer(
+                          `/musics/artist/${encodeURIComponent(artist.id || artist.name)}`
+                        )
+                      }
+                      className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl hover:bg-white/[0.07] transition group text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-full overflow-hidden bg-[#242424] border border-white/10 flex items-center justify-center shrink-0">
+                          {artist.image ? (
+                            <img
+                              src={artist.image}
+                              alt={artist.name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <User size={18} className="text-neutral-400" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-white group-hover:text-[#1ed760] transition truncate">
+                            {artist.name}
+                          </p>
+                          <p className="text-[11px] text-neutral-400">View Artist Profile</p>
+                        </div>
+                      </div>
+                      <ChevronRight
+                        size={16}
+                        className="text-neutral-500 group-hover:text-[#1ed760] shrink-0"
+                      />
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>

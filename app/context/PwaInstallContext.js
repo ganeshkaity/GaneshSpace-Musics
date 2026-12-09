@@ -5,12 +5,29 @@ import { createPortal } from 'react-dom';
 import { CheckCircle2, Download, Laptop, Share, Smartphone, X } from 'lucide-react';
 import { getFirebaseConfig } from '../firebase';
 
+const PWA_INSTALLED_STORAGE_KEY = 'gs_pwa_installed_v1';
+
 const PwaInstallContext = createContext({
   canInstallPrompt: false,
   isInstalled: false,
+  installReady: false,
   isIOS: false,
   promptInstall: async () => {},
 });
+
+function isRunningStandalone() {
+  if (typeof window === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return Boolean(
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.matchMedia?.('(display-mode: window-controls-overlay)').matches ||
+      window.matchMedia?.('(display-mode: minimal-ui)').matches ||
+      window.matchMedia?.('(display-mode: fullscreen)').matches ||
+      window.navigator?.standalone === true ||
+      document.referrer?.startsWith('android-app://') ||
+      /\bElectron\b/i.test(ua)
+  );
+}
 
 export function usePwaInstall() {
   return useContext(PwaInstallContext);
@@ -19,6 +36,7 @@ export function usePwaInstall() {
 export function PwaInstallProvider({ children }) {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [isInstalled, setIsInstalled] = useState(false);
+  const [installReady, setInstallReady] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -31,13 +49,53 @@ export function PwaInstallProvider({ children }) {
     const iosMatch = /iPhone|iPad|iPod/i.test(ua);
     setIsIOS(iosMatch);
 
-    const standaloneMatch =
-      window.matchMedia?.('(display-mode: standalone)').matches ||
-      window.matchMedia?.('(display-mode: window-controls-overlay)').matches ||
-      window.navigator?.standalone === true;
+    let storedInstalled = false;
+    try {
+      storedInstalled = window.localStorage.getItem(PWA_INSTALLED_STORAGE_KEY) === '1';
+    } catch {}
+
+    const standaloneMatch = isRunningStandalone();
     if (standaloneMatch) {
+      try {
+        window.localStorage.setItem(PWA_INSTALLED_STORAGE_KEY, '1');
+      } catch {}
+      setIsInstalled(true);
+    } else if (storedInstalled) {
       setIsInstalled(true);
     }
+    setInstallReady(true);
+
+    if (typeof navigator !== 'undefined' && typeof navigator.getInstalledRelatedApps === 'function') {
+      navigator
+        .getInstalledRelatedApps()
+        .then((apps) => {
+          if (Array.isArray(apps) && apps.length > 0) {
+            try {
+              window.localStorage.setItem(PWA_INSTALLED_STORAGE_KEY, '1');
+            } catch {}
+            setIsInstalled(true);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const displayQueries = [
+      '(display-mode: standalone)',
+      '(display-mode: window-controls-overlay)',
+      '(display-mode: minimal-ui)',
+    ]
+      .map((q) => window.matchMedia?.(q))
+      .filter(Boolean);
+
+    const onDisplayModeChange = () => {
+      if (isRunningStandalone()) {
+        try {
+          window.localStorage.setItem(PWA_INSTALLED_STORAGE_KEY, '1');
+        } catch {}
+        setIsInstalled(true);
+      }
+    };
+    displayQueries.forEach((mq) => mq.addEventListener?.('change', onDisplayModeChange));
 
     // Register unified PWA & FCM service worker at root scope so beforeinstallprompt activates cleanly
     if ('serviceWorker' in navigator && window.isSecureContext !== false) {
@@ -59,10 +117,20 @@ export function PwaInstallProvider({ children }) {
 
     const onBeforeInstall = (e) => {
       e.preventDefault();
+      // Chromium only fires beforeinstallprompt when the PWA is not currently installed
+      if (!isRunningStandalone()) {
+        try {
+          window.localStorage.removeItem(PWA_INSTALLED_STORAGE_KEY);
+        } catch {}
+        setIsInstalled(false);
+      }
       setDeferredPrompt(e);
     };
 
     const onInstalled = () => {
+      try {
+        window.localStorage.setItem(PWA_INSTALLED_STORAGE_KEY, '1');
+      } catch {}
       setIsInstalled(true);
       setDeferredPrompt(null);
       setHelpOpen(false);
@@ -72,6 +140,7 @@ export function PwaInstallProvider({ children }) {
     window.addEventListener('appinstalled', onInstalled);
 
     return () => {
+      displayQueries.forEach((mq) => mq.removeEventListener?.('change', onDisplayModeChange));
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
     };
@@ -83,6 +152,9 @@ export function PwaInstallProvider({ children }) {
         await deferredPrompt.prompt();
         const choice = await deferredPrompt.userChoice;
         if (choice?.outcome === 'accepted') {
+          try {
+            window.localStorage.setItem(PWA_INSTALLED_STORAGE_KEY, '1');
+          } catch {}
           setIsInstalled(true);
           setDeferredPrompt(null);
           return true;
@@ -100,6 +172,7 @@ export function PwaInstallProvider({ children }) {
   const value = {
     canInstallPrompt: Boolean(deferredPrompt),
     isInstalled,
+    installReady,
     isIOS,
     promptInstall,
   };
