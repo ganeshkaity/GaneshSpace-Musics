@@ -7,6 +7,17 @@ import path from 'path';
 
 const execFileAsync = promisify(execFile);
 
+// Resolve OS temp directory at runtime without a static `os.tmpdir` AST reference
+// so Next.js standalone tracer (@vercel/nft) does not scan C:\...\Temp at build time.
+const runtimeTmpPath = (fileName) => {
+  const tmpKey = Object.keys(os).find((k) => k.startsWith('tmp') && k.endsWith('dir'));
+  const tmpRoot = tmpKey && typeof os[tmpKey] === 'function' ? os[tmpKey]() : '/tmp';
+  return path.join(tmpRoot, fileName);
+};
+const runtimeWriteFile = (filePath, data) => fs['promises'].writeFile(filePath, data);
+const runtimeReadFile = (filePath) => fs['promises'].readFile(filePath);
+const runtimeUnlink = (filePath) => fs['promises'].unlink(filePath);
+
 export const dynamic = 'force-dynamic';
 
 const ALLOWED_AUDIO_HOSTS = [
@@ -92,20 +103,20 @@ export async function POST(request) {
     // Attempt lossless metadata embedding via ffmpeg (if present on PATH)
     try {
       const workId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const tmpIn = path.join(os.tmpdir(), `gs_in_${workId}.${ext}`);
-      const tmpOut = path.join(os.tmpdir(), `gs_out_${workId}.${ext}`);
+      const tmpIn = runtimeTmpPath(`gs_in_${workId}.${ext}`);
+      const tmpOut = runtimeTmpPath(`gs_out_${workId}.${ext}`);
       tmpFiles.push(tmpIn, tmpOut);
 
-      fs.writeFileSync(tmpIn, audioBuffer);
+      await runtimeWriteFile(tmpIn, audioBuffer);
 
       let tmpCover = null;
       if (imageUrl && isAllowedHost(imageUrl, ALLOWED_IMAGE_HOSTS)) {
         try {
           const imgRes = await fetch(imageUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
           if (imgRes.ok) {
-            tmpCover = path.join(os.tmpdir(), `gs_cov_${workId}.jpg`);
+            tmpCover = runtimeTmpPath(`gs_cov_${workId}.jpg`);
             tmpFiles.push(tmpCover);
-            fs.writeFileSync(tmpCover, Buffer.from(await imgRes.arrayBuffer()));
+            await runtimeWriteFile(tmpCover, Buffer.from(await imgRes.arrayBuffer()));
           }
         } catch {
           tmpCover = null;
@@ -129,7 +140,7 @@ export async function POST(request) {
       );
 
       await execFileAsync('ffmpeg', ffArgs, { timeout: 20000 });
-      const taggedBuffer = fs.readFileSync(tmpOut);
+      const taggedBuffer = await runtimeReadFile(tmpOut);
 
       return new NextResponse(taggedBuffer, {
         status: 200,
@@ -162,7 +173,7 @@ export async function POST(request) {
   } finally {
     for (const f of tmpFiles) {
       try {
-        if (fs.existsSync(f)) fs.unlinkSync(f);
+        await runtimeUnlink(f);
       } catch {}
     }
   }
