@@ -458,7 +458,13 @@ export function MusicPlayerProvider({ children }) {
       if (!res.ok) return song;
       const data = await res.json();
       if (data?.song) {
-        setQueue((prev) => prev.map((t) => (t.id === song.id ? { ...t, ...data.song } : t)));
+        const mergeEnriched = (list) =>
+          Array.isArray(list) ? list.map((t) => (t.id === song.id ? { ...t, ...data.song } : t)) : list;
+        queueRef.current = mergeEnriched(queueRef.current);
+        setQueue(mergeEnriched);
+        if (currentTrackRef.current?.id === song.id) {
+          currentTrackRef.current = { ...currentTrackRef.current, ...data.song };
+        }
         return { ...song, ...data.song };
       }
     } catch {
@@ -1110,12 +1116,12 @@ export function MusicPlayerProvider({ children }) {
     });
   }, [uid, isPlaying, queue, queueIndex, repeatMode, currentTrack, fetchAndAppendRadioTracks]);
 
-  // Pre-resolve stream URLs and pre-warm HTTP audio cache for the next 1-2 tracks while current audio plays
+  // Pre-resolve stream URLs and pre-warm HTTP audio cache for the next 1-3 tracks while current audio plays
   useEffect(() => {
     if (!isPlaying || queue.length === 0) return undefined;
 
     const candidates = [];
-    for (let offset = 1; offset <= 2; offset += 1) {
+    for (let offset = 1; offset <= 3; offset += 1) {
       let targetIdx = queueIndex + offset;
       if (targetIdx >= queue.length) {
         if (repeatMode === 'all' && queue.length > 0) {
@@ -1148,6 +1154,7 @@ export function MusicPlayerProvider({ children }) {
         if (i === 0 && preloadAudioRef.current) {
           const nextUrl = getEffectiveStreamUrl(readySong, settingsRef.current || settings).url;
           if (nextUrl && preloadAudioRef.current.src !== nextUrl) {
+            preloadAudioRef.current.preload = 'auto';
             preloadAudioRef.current.src = nextUrl;
           }
         }
@@ -1416,18 +1423,37 @@ export function MusicPlayerProvider({ children }) {
     };
   }, [clearPlaybackRetryTimers]);
 
-  // Browser Media Session API integration (lock-screen / Bluetooth / desktop media keys)
+  // Browser Media Session API integration (lock-screen / TWA / Bluetooth / desktop media keys)
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     if (currentTrack) {
       syncMediaSessionMetadata(currentTrack);
     }
     try {
-      navigator.mediaSession.playbackState = isPlaying ? 'playing' : currentTrack ? 'paused' : 'none';
+      // Keep 'playing' during brief buffering transitions so Android does not tear down lock-screen service
+      navigator.mediaSession.playbackState =
+        isPlaying || (currentTrack && isBuffering) ? 'playing' : currentTrack ? 'paused' : 'none';
     } catch {
       // Ignore unsupported playbackState environments
     }
-  }, [currentTrack, isPlaying]);
+  }, [currentTrack, isPlaying, isBuffering]);
+
+  // Re-sync UI & lock-screen progress when unlocking screen / returning to foreground
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const onVisibilityChange = () => {
+      if (document.hidden) return;
+      const audio = audioRef.current;
+      if (!audio) return;
+      setCurrentTime(audio.currentTime || 0);
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setDuration(audio.duration);
+      }
+      syncMediaSessionPositionState(audio);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentTrack) return;
@@ -1467,6 +1493,16 @@ export function MusicPlayerProvider({ children }) {
       });
       navigator.mediaSession.setActionHandler('nexttrack', () => playNextRef.current?.());
       navigator.mediaSession.setActionHandler('previoustrack', playPrevious);
+      navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+        const audio = audioRef.current;
+        if (!audio) return;
+        seekTo((audio.currentTime || 0) - (details?.seekOffset || 10));
+      });
+      navigator.mediaSession.setActionHandler('seekforward', (details) => {
+        const audio = audioRef.current;
+        if (!audio) return;
+        seekTo((audio.currentTime || 0) + (details?.seekOffset || 10));
+      });
       navigator.mediaSession.setActionHandler('seekto', (details) => {
         if (typeof details.seekTime === 'number') seekTo(details.seekTime);
       });

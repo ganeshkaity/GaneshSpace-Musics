@@ -6,19 +6,23 @@ import {
   deleteUser,
   EmailAuthProvider,
   FacebookAuthProvider,
+  getRedirectResult,
   GoogleAuthProvider,
   linkWithCredential,
   linkWithPopup,
+  linkWithRedirect,
   OAuthProvider,
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
+  reauthenticateWithRedirect,
   RecaptchaVerifier,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   unlink,
   updatePassword,
@@ -69,6 +73,42 @@ function formatAuthError(err) {
   }
 }
 
+const TWA_ENV_STORAGE_KEY = 'gs_twa_env_v1';
+
+function detectAndroidTwa() {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (document.referrer?.startsWith('android-app://')) {
+      window.localStorage.setItem(TWA_ENV_STORAGE_KEY, '1');
+      return true;
+    }
+    return window.localStorage.getItem(TWA_ENV_STORAGE_KEY) === '1';
+  } catch {
+    return Boolean(document.referrer?.startsWith('android-app://'));
+  }
+}
+
+async function runPopupWithTwaRedirect(runPopup, runRedirect) {
+  if (detectAndroidTwa()) {
+    await runRedirect();
+    return { redirecting: true, result: null };
+  }
+  try {
+    const result = await runPopup();
+    return { redirecting: false, result };
+  } catch (popupErr) {
+    const code = popupErr?.code || '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await runRedirect();
+      return { redirecting: true, result: null };
+    }
+    throw popupErr;
+  }
+}
+
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
@@ -109,6 +149,26 @@ export function AuthProvider({ children }) {
       setLoading(false);
       return undefined;
     }
+
+    // Complete pending OAuth redirect logins (used in Android TWA / mobile standalone mode)
+    getRedirectResult(auth)
+      .then(async (cred) => {
+        if (!cred?.user) return;
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.removeItem(`gs_2fa_verified_${cred.user.uid}`);
+          } catch {}
+        }
+        const saved = await saveUserProfile(cred.user.uid, {
+          linkedProviders: cred.user.providerData.map((p) => p.providerId),
+          photoURL: cred.user.photoURL || undefined,
+        });
+        setUserProfile(saved);
+        setAuthTick((n) => n + 1);
+      })
+      .catch(() => {
+        // Ignore stale or empty redirect state
+      });
 
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser) {
@@ -224,7 +284,12 @@ export function AuthProvider({ children }) {
         } else {
           throw new Error('Unsupported sign-in provider.');
         }
-        const cred = await signInWithPopup(auth, provider);
+        const authFlow = await runPopupWithTwaRedirect(
+          () => signInWithPopup(auth, provider),
+          () => signInWithRedirect(auth, provider)
+        );
+        if (authFlow.redirecting) return { redirecting: true };
+        const cred = authFlow.result;
         if (typeof window !== 'undefined') {
           try {
             window.localStorage.removeItem(`gs_2fa_verified_${cred.user.uid}`);
@@ -290,7 +355,11 @@ export function AuthProvider({ children }) {
     if (providers.includes('google.com') && !currentPassword) {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
-      await reauthenticateWithPopup(fbUser, provider);
+      const authFlow = await runPopupWithTwaRedirect(
+        () => reauthenticateWithPopup(fbUser, provider),
+        () => reauthenticateWithRedirect(fbUser, provider)
+      );
+      if (authFlow.redirecting) return { redirecting: true };
     }
   }, [userProfile?.email]);
 
@@ -299,7 +368,12 @@ export function AuthProvider({ children }) {
     try {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
-      const res = await linkWithPopup(auth.currentUser, provider);
+      const authFlow = await runPopupWithTwaRedirect(
+        () => linkWithPopup(auth.currentUser, provider),
+        () => linkWithRedirect(auth.currentUser, provider)
+      );
+      if (authFlow.redirecting) return { redirecting: true };
+      const res = authFlow.result;
       const saved = await saveUserProfile(res.user.uid, {
         linkedProviders: res.user.providerData.map((p) => p.providerId),
         photoURL: res.user.photoURL || userProfile?.photoURL || '',

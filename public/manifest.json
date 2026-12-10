@@ -15,6 +15,12 @@
   "background_color": "#121212",
   "theme_color": "#121212",
   "prefer_related_applications": false,
+  "related_applications": [
+    {
+      "platform": "play",
+      "id": "com.ganeshspace.musics"
+    }
+  ],
   "lang": "en",
   "dir": "ltr",
   "screenshots": [

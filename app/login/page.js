@@ -194,7 +194,9 @@ function LoginPageContent() {
     setInfoMsg('');
     setBusy(true);
     try {
-      const { user, profile } = await fn();
+      const res = await fn();
+      if (!res || res.redirecting) return;
+      const { user, profile } = res;
       if (profile?.twoFactorEnabled) {
         const targetEmail = (profile.email || user.email || '').trim();
         setOtpAutoSentForUid(user.uid);

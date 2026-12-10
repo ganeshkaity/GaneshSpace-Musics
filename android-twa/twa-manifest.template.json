@@ -1,0 +1,59 @@
+{
+  "packageId": "com.ganeshspace.musics",
+  "host": "REPLACE_DOMAIN",
+  "name": "GaneshSpace Music",
+  "launcherName": "GS Music",
+  "display": "standalone",
+  "themeColor": "#121212",
+  "themeColorDark": "#000000",
+  "navigationColor": "#121212",
+  "navigationColorDark": "#121212",
+  "navigationDividerColor": "#121212",
+  "navigationDividerColorDark": "#121212",
+  "backgroundColor": "#121212",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://REPLACE_DOMAIN/icons/icon-512x512.png",
+  "maskableIconUrl": "https://REPLACE_DOMAIN/icons/icon-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "ganeshspace"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Music Home",
+      "shortName": "Home",
+      "url": "https://REPLACE_DOMAIN/musics",
+      "chosenIconUrl": "https://REPLACE_DOMAIN/icons/icon-96x96.png"
+    },
+    {
+      "name": "Explore Music",
+      "shortName": "Explore",
+      "url": "https://REPLACE_DOMAIN/musics/search",
+      "chosenIconUrl": "https://REPLACE_DOMAIN/icons/icon-96x96.png"
+    },
+    {
+      "name": "Music Library",
+      "shortName": "Library",
+      "url": "https://REPLACE_DOMAIN/musics/library",
+      "chosenIconUrl": "https://REPLACE_DOMAIN/icons/icon-96x96.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://REPLACE_DOMAIN/manifest.json",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://REPLACE_DOMAIN/",
+  "minSdkVersion": 21,
+  "orientation": "any",
+  "fingerprints": []
+}

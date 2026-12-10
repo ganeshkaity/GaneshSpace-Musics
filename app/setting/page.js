@@ -147,7 +147,8 @@ export default function AccountSettingsPage() {
     setBanner({ type: '', text: '' });
     setBusyKey('link-google');
     try {
-      await linkGoogleAccount();
+      const linkRes = await linkGoogleAccount();
+      if (linkRes?.redirecting) return;
       showSuccess('Google account linked. You can now sign in with either method.');
     } catch (err) {
       showError(err?.message || 'Could not link Google account.');
