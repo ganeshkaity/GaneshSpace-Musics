@@ -230,11 +230,12 @@ function main() {
 
   const host = parsed.host;
   const packageId = String(args.package || 'com.ganeshspace.musics').trim();
-  const storePass = String(args['store-pass'] || process.env.TWA_KEYSTORE_PASS || 'ganeshspace123');
-  const keyPass = String(args['key-pass'] || storePass);
-
   const env = resolveToolingEnv();
   const keytoolBin = findKeytool(env);
+  const storePass = String(args['store-pass'] || process.env.TWA_KEYSTORE_PASS || 'ganeshspace123');
+  const keyPass = String(args['key-pass'] || storePass);
+  env.BUBBLEWRAP_KEYSTORE_PASSWORD = storePass;
+  env.BUBBLEWRAP_KEY_PASSWORD = keyPass;
   const sha256 = ensureKeystoreAndGetSha256(keytoolBin, storePass, keyPass, env);
 
   updateAssetLinks(packageId, sha256);
@@ -250,11 +251,10 @@ function main() {
   if (args['skip-bubblewrap']) return;
 
   const npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  const hasGradleProject = fs.existsSync(path.join(TWA_DIR, 'build.gradle'));
-  console.log('[TWA] Running Bubblewrap project generation...');
+  console.log('[TWA] Generating Android Gradle project via Bubblewrap...');
   runOrFail(
     npxCmd,
-    ['--yes', '@bubblewrap/cli', hasGradleProject ? 'update' : 'init', '--manifest', manifestObj.webManifestUrl],
+    ['--yes', '@bubblewrap/cli', 'update', '--skipVersionUpgrade', '--manifest', MANIFEST_OUT_PATH],
     { cwd: TWA_DIR, env }
   );
 
@@ -262,7 +262,9 @@ function main() {
 
   if (args.build) {
     console.log('[TWA] Building signed APK and Play Store AAB...');
-    runOrFail(npxCmd, ['--yes', '@bubblewrap/cli', 'build'], { cwd: TWA_DIR, env });
+    const buildCmdArgs = ['--yes', '@bubblewrap/cli', 'build'];
+    if (args['skip-pwa-validation']) buildCmdArgs.push('--skipPwaValidation');
+    runOrFail(npxCmd, buildCmdArgs, { cwd: TWA_DIR, env });
   }
 }
 

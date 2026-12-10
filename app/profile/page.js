@@ -12,6 +12,7 @@ import {
   Heart,
   LogOut,
   Settings,
+  Shield,
   SlidersHorizontal,
   Sparkles,
   User,
@@ -211,6 +212,16 @@ function ProfilePageContent() {
             <Heart size={15} className="text-[#1ed760]" />
             <span>Your Library</span>
           </Link>
+
+          {(userProfile?.role === 'admin' || userProfile?.isAdmin === true) && (
+            <Link
+              href="/admin"
+              className="px-4 py-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-[#1ed760] text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition"
+            >
+              <Shield size={15} />
+              <span>Admin Panel</span>
+            </Link>
+          )}
         </section>
 
         {/* Listening Activity Metrics (Open hairline-divided columns, NO boxes) */}

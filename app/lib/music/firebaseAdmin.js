@@ -261,6 +261,108 @@ export async function firestoreDeleteDoc(docPath) {
   return res.ok;
 }
 
+export async function firestoreListCollection(collectionPath, { pageSize = 200, maxDocs = 1000 } = {}) {
+  const auth = await getFirestoreAccessToken();
+  if (!auth) return [];
+  const results = [];
+  let pageToken = '';
+
+  while (results.length < maxDocs) {
+    const params = new URLSearchParams({ pageSize: String(Math.min(pageSize, maxDocs - results.length)) });
+    if (pageToken) params.set('pageToken', pageToken);
+    const url = `https://firestore.googleapis.com/v1/projects/${auth.projectId}/databases/(default)/documents/${collectionPath}?${params.toString()}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${auth.token}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) break;
+    const data = await res.json();
+    const docs = Array.isArray(data?.documents) ? data.documents : [];
+    for (const docJson of docs) {
+      const parsed = fromFirestoreDoc(docJson);
+      if (parsed) results.push(parsed);
+    }
+    if (!data?.nextPageToken || docs.length === 0) break;
+    pageToken = data.nextPageToken;
+  }
+
+  return results;
+}
+
+export async function getAdminAuthAccessToken() {
+  return getScopedAccessToken('https://www.googleapis.com/auth/cloud-platform');
+}
+
+async function callIdentityToolkit(endpoint, payload, method = 'POST') {
+  const auth = await getAdminAuthAccessToken();
+  if (!auth) {
+    throw new Error('Firebase Service Account is not configured.');
+  }
+  const baseUrl = `https://identitytoolkit.googleapis.com/v1/projects/${auth.projectId}/${endpoint}`;
+  const res = await fetch(baseUrl, {
+    method,
+    headers: {
+      Authorization: `Bearer ${auth.token}`,
+      ...(method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(method !== 'GET' ? { body: JSON.stringify(payload || {}) } : {}),
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data?.error?.message || `Identity Toolkit error (${res.status})`;
+    throw new Error(msg);
+  }
+  return data;
+}
+
+export async function verifyFirebaseIdToken(idToken) {
+  if (!idToken) return null;
+  const data = await callIdentityToolkit('accounts:lookup', { idToken });
+  return Array.isArray(data?.users) && data.users[0] ? data.users[0] : null;
+}
+
+export async function getFirebaseAuthUserByUid(uid) {
+  if (!uid) return null;
+  const data = await callIdentityToolkit('accounts:lookup', { localId: [String(uid)] });
+  return Array.isArray(data?.users) && data.users[0] ? data.users[0] : null;
+}
+
+export async function getFirebaseAuthUserByEmail(email) {
+  if (!email) return null;
+  const data = await callIdentityToolkit('accounts:lookup', { email: [String(email).trim()] });
+  return Array.isArray(data?.users) && data.users[0] ? data.users[0] : null;
+}
+
+export async function listAllFirebaseAuthUsers(limit = 1000) {
+  const users = [];
+  let nextPageToken = '';
+  while (users.length < limit) {
+    const batchSize = Math.min(500, limit - users.length);
+    const params = new URLSearchParams({ maxResults: String(batchSize) });
+    if (nextPageToken) params.set('nextPageToken', nextPageToken);
+    const data = await callIdentityToolkit(`accounts:batchGet?${params.toString()}`, null, 'GET');
+    const batch = Array.isArray(data?.users) ? data.users : [];
+    users.push(...batch);
+    if (!data?.nextPageToken || batch.length === 0) break;
+    nextPageToken = data.nextPageToken;
+  }
+  return users;
+}
+
+export async function updateFirebaseAuthUser(uid, updates = {}) {
+  if (!uid) throw new Error('uid is required.');
+  return callIdentityToolkit('accounts:update', {
+    localId: String(uid),
+    ...updates,
+  });
+}
+
+export async function deleteFirebaseAuthUser(uid) {
+  if (!uid) throw new Error('uid is required.');
+  return callIdentityToolkit('accounts:delete', { localId: String(uid) });
+}
+
 export function getTimeBucketKeys(date = new Date()) {
   const dailyKey = date.toISOString().slice(0, 10);
   const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));

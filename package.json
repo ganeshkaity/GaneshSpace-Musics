@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "twa:setup": "node android-twa/setup-twa.mjs",
+    "admin:grant": "node scripts/grant-admin.mjs",
     "electron:dev": "electron .",
     "pack": "next build && electron-builder --dir",
     "dist": "next build && electron-builder"

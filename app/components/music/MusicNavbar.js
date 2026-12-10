@@ -612,6 +612,21 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                   <span>Account Settings</span>
                 </Link>
 
+                {(userProfile?.role === 'admin' || userProfile?.isAdmin === true) && (
+                  <Link
+                    href="/admin"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold transition ${
+                      pathname.startsWith('/admin')
+                        ? 'bg-[#1ed760]/15 text-[#1ed760]'
+                        : 'text-[#1ed760] hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <Shield size={17} />
+                    <span>Admin Panel</span>
+                  </Link>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
