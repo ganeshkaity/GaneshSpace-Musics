@@ -265,7 +265,7 @@ export async function getRecentlyPlayedSongs(uid) {
     const q = query(
       collection(db, 'users', uid, 'musicRecentlyPlayed'),
       orderBy('playedAt', 'desc'),
-      limit(50)
+      limit(100)
     );
     const snap = await getDocs(q);
     const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
@@ -288,7 +288,7 @@ export async function recordRecentlyPlayedLocalAndFirestore(uid, song) {
     playedAt: new Date().toISOString(),
     userPlayCount: Number(existing?.userPlayCount || 0) + 1,
   };
-  const next = [entry, ...current.filter((s) => s.id !== cleaned.id)].slice(0, 60);
+  const next = [entry, ...current.filter((s) => s.id !== cleaned.id)].slice(0, 100);
   writeLocalJson(localKey, next);
 
   if (db && uid) {

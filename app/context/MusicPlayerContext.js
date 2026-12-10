@@ -626,15 +626,15 @@ export function MusicPlayerProvider({ children }) {
       const activeQueue = Array.isArray(baseQueue) && baseQueue.length > 0 ? baseQueue : queueRef.current;
       const extraIds = radioExcludeIdsRef.current || [];
       const extraTitles = radioExcludeTitlesRef.current || [];
-      const recent25 = (recentlyPlayedRef.current || []).slice(0, 25);
-      const recent25Ids = recent25.map((t) => t?.id).filter(Boolean).map((v) => String(v));
-      const recent25Titles = recent25.map((t) => t?.title).filter(Boolean);
+      const recent75 = (recentlyPlayedRef.current || []).slice(0, 75);
+      const recent75Ids = recent75.map((t) => t?.id).filter(Boolean).map((v) => String(v));
+      const recent75Titles = recent75.map((t) => t?.title).filter(Boolean);
 
       const excludeIds = Array.from(
-        new Set([...activeQueue.map((t) => t?.id).filter(Boolean), ...extraIds, ...recent25Ids])
+        new Set([...activeQueue.map((t) => t?.id).filter(Boolean), ...extraIds, ...recent75Ids])
       );
       const excludeTitles = Array.from(
-        new Set([...activeQueue.map((t) => t?.title).filter(Boolean), ...extraTitles, ...recent25Titles])
+        new Set([...activeQueue.map((t) => t?.title).filter(Boolean), ...extraTitles, ...recent75Titles])
       );
       const prefLangs =
         (Array.isArray(userProfile?.preferredLanguages) && userProfile.preferredLanguages.length > 0
@@ -659,10 +659,10 @@ export function MusicPlayerProvider({ children }) {
 
       const blockedIdSet = new Set([
         ...extraIds.map((idVal) => String(idVal)),
-        ...recent25Ids,
+        ...recent75Ids,
       ]);
       const blockedTitleSet = new Set(
-        [...extraTitles, ...recent25Titles]
+        [...extraTitles, ...recent75Titles]
           .map((t) => getNormalizedTitleKey({ title: t }))
           .filter(Boolean)
       );

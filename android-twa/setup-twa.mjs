@@ -87,19 +87,98 @@ function resolveToolingEnv() {
   }
 
   const winSdk = path.join(env.LOCALAPPDATA || '', 'Android', 'Sdk');
-  if (!env.ANDROID_HOME && winSdk && fs.existsSync(winSdk)) {
+  if ((!env.ANDROID_HOME || !fs.existsSync(path.join(env.ANDROID_HOME, 'build-tools'))) && winSdk && fs.existsSync(winSdk)) {
     env.ANDROID_HOME = winSdk;
     env.ANDROID_SDK_ROOT = winSdk;
   }
   return env;
 }
 
-function findKeytool(env) {
+function findJdkBinary(env, binName) {
+  const exeName = process.platform === 'win32' ? `${binName}.exe` : binName;
   if (env.JAVA_HOME) {
-    const candidate = path.join(env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'keytool.exe' : 'keytool');
+    const candidate = path.join(env.JAVA_HOME, 'bin', exeName);
     if (fs.existsSync(candidate)) return candidate;
   }
-  return 'keytool';
+  return exeName;
+}
+
+function findApkSignerJar(env) {
+  const sdkCandidates = [
+    env.ANDROID_HOME,
+    env.ANDROID_SDK_ROOT,
+    path.join(env.LOCALAPPDATA || '', 'Android', 'Sdk'),
+  ].filter(Boolean);
+  for (const sdkRoot of sdkCandidates) {
+    const buildToolsDir = path.join(sdkRoot, 'build-tools');
+    if (!fs.existsSync(buildToolsDir)) continue;
+    const versions = fs.readdirSync(buildToolsDir).sort().reverse();
+    for (const ver of versions) {
+      const jar = path.join(buildToolsDir, ver, 'lib', 'apksigner.jar');
+      if (fs.existsSync(jar)) return jar;
+    }
+  }
+  return null;
+}
+
+function signAndroidArtifacts(env, storePass, keyPass) {
+  const javaBin = findJdkBinary(env, 'java');
+  const jarsignerBin = findJdkBinary(env, 'jarsigner');
+  const apksignerJar = findApkSignerJar(env);
+
+  const alignedApk = path.join(TWA_DIR, 'app-release-unsigned-aligned.apk');
+  const signedApk = path.join(TWA_DIR, 'app-release-signed.apk');
+  const unsignedAab = path.join(TWA_DIR, 'app', 'build', 'outputs', 'bundle', 'release', 'app-release.aab');
+  const signedAab = path.join(TWA_DIR, 'app-release-bundle.aab');
+
+  if (fs.existsSync(alignedApk) && apksignerJar) {
+    console.log('[TWA] Signing aligned APK -> android-twa/app-release-signed.apk');
+    runOrFail(
+      javaBin,
+      [
+        '-Xmx1024M',
+        '-Xss1m',
+        '-jar',
+        apksignerJar,
+        'sign',
+        '--ks',
+        KEYSTORE_PATH,
+        '--ks-key-alias',
+        KEY_ALIAS,
+        '--ks-pass',
+        `pass:${storePass}`,
+        '--key-pass',
+        `pass:${keyPass}`,
+        '--out',
+        signedApk,
+        alignedApk,
+      ],
+      { cwd: TWA_DIR, env }
+    );
+  }
+
+  if (fs.existsSync(unsignedAab)) {
+    console.log('[TWA] Signing App Bundle -> android-twa/app-release-bundle.aab');
+    fs.copyFileSync(unsignedAab, signedAab);
+    runOrFail(
+      jarsignerBin,
+      [
+        '-sigalg',
+        'SHA256withRSA',
+        '-digestalg',
+        'SHA-256',
+        '-keystore',
+        KEYSTORE_PATH,
+        '-storepass',
+        storePass,
+        '-keypass',
+        keyPass,
+        signedAab,
+        KEY_ALIAS,
+      ],
+      { cwd: TWA_DIR, env }
+    );
+  }
 }
 
 function runOrFail(cmd, cmdArgs, options = {}) {
@@ -231,7 +310,7 @@ function main() {
   const host = parsed.host;
   const packageId = String(args.package || 'com.ganeshspace.musics').trim();
   const env = resolveToolingEnv();
-  const keytoolBin = findKeytool(env);
+  const keytoolBin = findJdkBinary(env, 'keytool');
   const storePass = String(args['store-pass'] || process.env.TWA_KEYSTORE_PASS || 'ganeshspace123');
   const keyPass = String(args['key-pass'] || storePass);
   env.BUBBLEWRAP_KEYSTORE_PASSWORD = storePass;
@@ -254,17 +333,18 @@ function main() {
   console.log('[TWA] Generating Android Gradle project via Bubblewrap...');
   runOrFail(
     npxCmd,
-    ['--yes', '@bubblewrap/cli', 'update', '--skipVersionUpgrade', '--manifest', MANIFEST_OUT_PATH],
+    ['--yes', '@bubblewrap/cli', 'update', '--skipVersionUpgrade', '--manifest', 'twa-manifest.json'],
     { cwd: TWA_DIR, env }
   );
 
   patchAndroidManifestPermissions();
 
   if (args.build) {
-    console.log('[TWA] Building signed APK and Play Store AAB...');
-    const buildCmdArgs = ['--yes', '@bubblewrap/cli', 'build'];
+    console.log('[TWA] Building APK and Play Store AAB...');
+    const buildCmdArgs = ['--yes', '@bubblewrap/cli', 'build', '--skipSigning'];
     if (args['skip-pwa-validation']) buildCmdArgs.push('--skipPwaValidation');
     runOrFail(npxCmd, buildCmdArgs, { cwd: TWA_DIR, env });
+    signAndroidArtifacts(env, storePass, keyPass);
   }
 }
 

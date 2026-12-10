@@ -1022,7 +1022,7 @@ export async function getYouMayLikeFeed({
     };
   });
 
-  // Filter out the user's recently played 25 tracks & any same-named songs outside cache
+  // Filter out the user's recently played 75 tracks & any same-named songs outside cache
   const blockedIdSet = new Set((excludeIds || []).map((v) => String(v)).filter(Boolean));
   const blockedTitleSet = new Set(
     (excludeTitles || []).map((t) => getNormalizedTitleKey({ title: t })).filter(Boolean)

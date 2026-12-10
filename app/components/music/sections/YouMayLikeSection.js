@@ -148,11 +148,11 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
   }, [sigKey]);
 
   const recentBlocked = useMemo(() => {
-    const recent25 = (Array.isArray(recentlyPlayed) ? recentlyPlayed : []).slice(0, 25);
-    const idSet = new Set(recent25.map((s) => String(s?.id || '')).filter(Boolean));
-    const titleSet = new Set(recent25.map((s) => getNormalizedTitleKey(s)).filter(Boolean));
+    const recent75 = (Array.isArray(recentlyPlayed) ? recentlyPlayed : []).slice(0, 75);
+    const idSet = new Set(recent75.map((s) => String(s?.id || '')).filter(Boolean));
+    const titleSet = new Set(recent75.map((s) => getNormalizedTitleKey(s)).filter(Boolean));
     const excludeIds = Array.from(idSet);
-    const excludeTitles = recent25.map((s) => s?.title).filter(Boolean);
+    const excludeTitles = recent75.map((s) => s?.title).filter(Boolean);
     return { idSet, titleSet, excludeIds, excludeTitles };
   }, [recentlyPlayed]);
 
@@ -178,11 +178,11 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
             excludeIds: [
               ...recentBlocked.excludeIds,
               ...existingSongs.map((s) => s?.id).filter(Boolean),
-            ].slice(0, 80),
+            ].slice(0, 180),
             excludeTitles: [
               ...recentBlocked.excludeTitles,
               ...existingSongs.map((s) => s?.title).filter(Boolean),
-            ].slice(0, 80),
+            ].slice(0, 180),
           }),
         });
         const data = await res.json();
