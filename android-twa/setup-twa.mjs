@@ -103,9 +103,10 @@ function findKeytool(env) {
 }
 
 function runOrFail(cmd, cmdArgs, options = {}) {
+  const isBatchScript = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
   const res = spawnSync(cmd, cmdArgs, {
     stdio: 'inherit',
-    shell: process.platform === 'win32',
+    shell: isBatchScript,
     ...options,
   });
   if (res.status !== 0) {

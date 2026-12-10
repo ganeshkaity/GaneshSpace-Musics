@@ -82,58 +82,9 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
     if (isSearchPage) setMobileSearchOpen(false);
   }, [initialQuery, isSearchPage]);
 
-  // Sync mobile slide menu state with URL `?menu-bar=open` (supports browser Back & direct links)
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const syncFromUrl = () => {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        setMobileMenuOpen(params.get('menu-bar') === 'open');
-      } catch {}
-    };
-    syncFromUrl();
-    window.addEventListener('popstate', syncFromUrl);
-    return () => window.removeEventListener('popstate', syncFromUrl);
-  }, [pathname]);
+  const openMobileMenu = () => setMobileMenuOpen(true);
 
-  const openMobileMenu = () => {
-    setMobileMenuOpen(true);
-    if (typeof window !== 'undefined') {
-      try {
-        const url = new URL(window.location.href);
-        if (url.searchParams.get('menu-bar') !== 'open') {
-          url.searchParams.set('menu-bar', 'open');
-          window.history.pushState(
-            { ...(window.history.state || {}), gsMobileMenuOpen: true },
-            '',
-            url.pathname + url.search + url.hash
-          );
-        }
-      } catch {}
-    }
-  };
-
-  const closeMobileMenu = ({ navigateAway = false, replaceOnly = false } = {}) => {
-    setMobileMenuOpen(false);
-    if (navigateAway || typeof window === 'undefined') return;
-    try {
-      const url = new URL(window.location.href);
-      if (url.searchParams.get('menu-bar') === 'open') {
-        if (!replaceOnly && window.history.state?.gsMobileMenuOpen) {
-          window.history.back();
-        } else {
-          url.searchParams.delete('menu-bar');
-          const cleanState = window.history.state ? { ...window.history.state } : {};
-          delete cleanState.gsMobileMenuOpen;
-          window.history.replaceState(
-            cleanState,
-            '',
-            url.pathname + url.search + url.hash
-          );
-        }
-      }
-    } catch {}
-  };
+  const closeMobileMenu = () => setMobileMenuOpen(false);
 
   useEffect(() => {
     if (!mobileMenuOpen || typeof document === 'undefined') return undefined;
@@ -541,7 +492,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
               <div className="flex items-center justify-between px-4 py-4 border-b border-white/10">
                 <Link
                   href="/musics"
-                  onClick={() => closeMobileMenu({ navigateAway: true })}
+                  onClick={closeMobileMenu}
                   className="flex items-center gap-2.5"
                 >
                   <BrandLogo size={28} />
@@ -664,7 +615,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                 <button
                   type="button"
                   onClick={() => {
-                    closeMobileMenu({ replaceOnly: true });
+                    closeMobileMenu();
                     setSettingsModalOpen(true);
                   }}
                   className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-neutral-200 hover:bg-white/[0.07] hover:text-white transition text-left cursor-pointer"
@@ -677,7 +628,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                   <button
                     type="button"
                     onClick={() => {
-                      closeMobileMenu({ replaceOnly: true });
+                      closeMobileMenu();
                       setIsExpanded(true);
                     }}
                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-[#1ed760] bg-[#1ed760]/10 hover:bg-[#1ed760]/20 transition text-left cursor-pointer"
@@ -749,7 +700,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                     <button
                       type="button"
                       onClick={() => {
-                        closeMobileMenu({ replaceOnly: true });
+                        closeMobileMenu();
                         promptInstall();
                       }}
                       className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-[#1ed760] hover:bg-[#1ed760]/15 transition cursor-pointer text-left"
