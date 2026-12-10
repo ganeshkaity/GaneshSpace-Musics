@@ -36,9 +36,20 @@ export default function DownloadSuccessPage() {
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 sm:px-6 py-12 sm:py-20 flex flex-col justify-center space-y-8">
+      <main className="flex-1 w-full max-w-2xl mx-auto px-4 sm:px-6 pt-8 pb-12 sm:py-20 flex flex-col justify-start sm:justify-center space-y-8">
+        <style>{`
+          @keyframes gsTickPulseZoom {
+            0%, 100% { transform: scale(1); opacity: 0.92; }
+            50% { transform: scale(1.08); opacity: 1; }
+          }
+        `}</style>
         <div className="space-y-4">
-          <CheckCircle2 size={46} className="text-[#1ed760]" />
+          <div className="flex justify-center sm:justify-start pb-1 sm:pb-0">
+            <CheckCircle2
+              className="w-16 h-16 sm:w-14 sm:h-14 text-[#1ed760]"
+              style={{ animation: 'gsTickPulseZoom 2.2s ease-in-out infinite' }}
+            />
+          </div>
           <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white">
             Your download has started
           </h1>

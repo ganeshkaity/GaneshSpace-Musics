@@ -196,9 +196,9 @@ export default function InstallAppPage() {
             </div>
           </div>
 
-          {/* Flat Stat Strip with Hairline Dividers */}
-          <div className="flex flex-wrap items-center gap-y-3 text-xs sm:text-sm">
-            <div className="pr-5 sm:pr-7 border-r border-white/15">
+          {/* Flat Stat Strip with Hairline Dividers (Single Horizontal Scroll Row on Mobile) */}
+          <div className="flex flex-nowrap items-center overflow-x-auto no-scrollbar whitespace-nowrap text-xs sm:text-sm">
+            <div className="pr-5 sm:pr-7 border-r border-white/15 shrink-0">
               <p className="font-bold text-white inline-flex items-center gap-1">
                 <span>4.9</span>
                 <Star size={12} className="fill-[#1ed760] text-[#1ed760]" />
@@ -206,17 +206,17 @@ export default function InstallAppPage() {
               <p className="text-[11px] text-neutral-400 mt-0.5">Listeners rating</p>
             </div>
 
-            <div className="px-5 sm:px-7 border-r border-white/15">
+            <div className="px-5 sm:px-7 border-r border-white/15 shrink-0">
               <p className="font-bold text-white">3.1 MB</p>
               <p className="text-[11px] text-neutral-400 mt-0.5">Direct APK</p>
             </div>
 
-            <div className="px-5 sm:px-7 border-r border-white/15">
+            <div className="px-5 sm:px-7 border-r border-white/15 shrink-0">
               <p className="font-bold text-white">v1.2</p>
               <p className="text-[11px] text-neutral-400 mt-0.5">Android 7.0+</p>
             </div>
 
-            <div className="pl-5 sm:pl-7">
+            <div className="pl-5 sm:pl-7 shrink-0">
               <p className="font-bold text-[#1ed760]">TWA App</p>
               <p className="text-[11px] text-neutral-400 mt-0.5">Lock-screen audio</p>
             </div>
