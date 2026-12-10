@@ -179,12 +179,14 @@ function MusicsHomeContent() {
   const [langReady, setLangReady] = useState(false);
 
   const DEFAULT_SECTION_PAGING = {
+    recommended_playlists: { page: 1, hasMore: true, loadingMore: false },
     trending: { page: 1, hasMore: true, loadingMore: false },
     new_releases: { page: 1, hasMore: true, loadingMore: false },
     popular_artists: { page: 1, hasMore: true, loadingMore: false },
   };
   const [sectionPaging, setSectionPaging] = useState(DEFAULT_SECTION_PAGING);
   const sectionFetchingRef = useRef({
+    recommended_playlists: false,
     trending: false,
     new_releases: false,
     popular_artists: false,
@@ -332,6 +334,7 @@ function MusicsHomeContent() {
           throw new Error(data.error || 'Could not load music discovery feed.');
         }
         const initialMeta = {
+          recommended_playlists: { page: 1, hasMore: (data.recommendedPlaylists || []).length > 0, loadingMore: false },
           trending: { page: 1, hasMore: (data.trendingSongs || []).length > 0, loadingMore: false },
           new_releases: { page: 1, hasMore: (data.newReleases || []).length > 0, loadingMore: false },
           popular_artists: { page: 1, hasMore: (data.popularArtists || []).length > 0, loadingMore: false },
@@ -372,6 +375,7 @@ function MusicsHomeContent() {
           : selectedLang;
       const cacheKey = `${selectedLang}::${artworkSource}`;
       const fieldMap = {
+        recommended_playlists: 'recommendedPlaylists',
         trending: 'trendingSongs',
         new_releases: 'newReleases',
         popular_artists: 'popularArtists',
@@ -391,8 +395,8 @@ function MusicsHomeContent() {
               : [];
         const existingIds = new Set(existingList.map((x) => String(x?.id || '')));
 
-        // Try up to 2 consecutive pages if a page happens to return only already-seen items
-        for (let attempt = 0; attempt < 2; attempt++) {
+        // Try up to 3 consecutive pages if a page happens to return only already-seen items
+        for (let attempt = 0; attempt < 3; attempt++) {
           const res = await fetch(
             `/api/music/home/more?section=${encodeURIComponent(
               sectionKey
@@ -414,7 +418,7 @@ function MusicsHomeContent() {
 
         const nextSectionMeta = {
           page: nextPage,
-          hasMore: serverHasMore && freshItems.length > 0,
+          hasMore: serverHasMore && (freshItems.length > 0 || sectionKey === 'popular_artists'),
           loadingMore: false,
         };
 
@@ -612,6 +616,9 @@ function MusicsHomeContent() {
           subtitle=""
           icon=""
           enableExpandToggle
+          onLoadMore={() => loadMoreHomeSection('recommended_playlists')}
+          hasMore={!loading && !langLoading && (sectionPaging.recommended_playlists?.hasMore ?? true)}
+          loadingMore={Boolean(sectionPaging.recommended_playlists?.loadingMore)}
         >
           {loading || langLoading ? (
             <MusicCarouselSkeleton count={6} />
@@ -808,8 +815,8 @@ function MusicsHomeContent() {
         {favorites.length > 0 && (
           <MusicSection
             title="Your Favorites"
-            subtitle="Tracks you liked across GaneshSpace Music"
-            icon={Heart}
+            subtitle=""
+            icon=""
             seeAllHref="/musics/library?tab=favorites"
           >
             {favorites.slice(0, 14).map((song) => (

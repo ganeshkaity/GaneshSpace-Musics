@@ -8,8 +8,12 @@
 import { normalizeTextForMatch } from './matchers';
 
 export function getNormalizedTitleKey(song) {
-  const norm = normalizeTextForMatch(song?.title || '');
-  return norm || String(song?.title || '').trim().toLowerCase();
+  const raw = String(song?.title || '');
+  const stripped = raw
+    .replace(/\s+[-–—|]\s+(from|feat\.?|ft\.?|ost|soundtrack|version|remix|reprise|lofi|lo-fi|slowed|reverb|acoustic|unplugged|instrumental|karaoke|female|male|sad|chill|hindi|bengali|punjabi|tamil|telugu|cover).*$/i, '')
+    .trim();
+  const norm = normalizeTextForMatch(stripped || raw);
+  return norm || raw.trim().toLowerCase();
 }
 
 export function scoreCandidateTrack(

@@ -411,9 +411,28 @@ export async function getUserPlaylists(uid) {
   }
 }
 
-export async function createUserPlaylist(uid, { name, description = '', isPublic = false, initialTracks = [] }) {
+export async function createUserPlaylist(
+  uid,
+  {
+    name,
+    description = '',
+    isPublic = false,
+    initialTracks = [],
+    coverImage = '',
+    sourceId = '',
+    collectionType = 'playlist',
+  }
+) {
   if (!uid) return null;
   const cleanName = (name || '').trim() || 'Untitled Playlist';
+  const localKey = `gs_music_playlists_${uid}`;
+  const current = await getUserPlaylists(uid);
+  const cleanSourceId = String(sourceId || '').trim();
+  if (cleanSourceId) {
+    const existing = current.find((p) => String(p?.sourceId || '') === cleanSourceId);
+    if (existing) return existing;
+  }
+
   const id = `pl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const tracks = initialTracks.map(cleanTrackForStorage).filter(Boolean);
   const playlist = {
@@ -422,15 +441,15 @@ export async function createUserPlaylist(uid, { name, description = '', isPublic
     name: cleanName,
     description: description.trim(),
     isPublic: Boolean(isPublic),
-    coverImage: tracks[0]?.image || '',
+    coverImage: coverImage || tracks[0]?.image || '',
     tracks,
+    sourceId: cleanSourceId,
+    collectionType: collectionType === 'album' ? 'album' : 'playlist',
     likesCount: 0,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
 
-  const localKey = `gs_music_playlists_${uid}`;
-  const current = await getUserPlaylists(uid);
   const next = [playlist, ...current];
   writeLocalJson(localKey, next);
 

@@ -20,10 +20,12 @@ import {
   Download,
   AlertCircle,
   Check,
+  CheckCircle2,
   FileAudio,
   Search,
   X,
   Radio,
+  ListStart,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import AuthGuard from '../../../components/auth/AuthGuard';
@@ -55,9 +57,13 @@ function AlbumDetailsContent() {
     shuffle,
     toggleShuffle,
     playSong,
+    playSongNext,
     togglePlayPause,
     playAlbumOrPlaylist,
     openPlaylistPicker,
+    playlists: userPlaylists,
+    createPlaylist,
+    deletePlaylist,
     favoriteIds,
     toggleFavorite,
   } = useMusicPlayer();
@@ -72,6 +78,45 @@ function AlbumDetailsContent() {
   const [copiedShare, setCopiedShare] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [albumQuery, setAlbumQuery] = useState('');
+  const [savingCollection, setSavingCollection] = useState(false);
+
+  const savedCollectionMatch = useMemo(() => {
+    if (!album?.id || !Array.isArray(userPlaylists)) return null;
+    const sourceKey = `album:${album.id}`;
+    return (
+      userPlaylists.find(
+        (p) =>
+          p?.sourceId === sourceKey ||
+          (p?.name &&
+            album?.title &&
+            p.name.trim().toLowerCase() === album.title.trim().toLowerCase() &&
+            (p.tracks?.length || 0) === (album.tracks?.length || 0))
+      ) || null
+    );
+  }, [userPlaylists, album?.id, album?.title, album?.tracks?.length]);
+
+  const handleToggleSaveAlbumToLibrary = async () => {
+    if (!album || tracks.length === 0 || savingCollection) return;
+    setSavingCollection(true);
+    try {
+      if (savedCollectionMatch) {
+        await deletePlaylist(savedCollectionMatch.id);
+      } else {
+        await createPlaylist({
+          name: album.title || 'Saved Album',
+          description: album.primaryArtistsText
+            ? `Album by ${album.primaryArtistsText}`
+            : album.subtitle || 'Saved album',
+          initialTracks: tracks,
+          coverImage: album.image || tracks[0]?.image || '',
+          sourceId: `album:${album.id}`,
+          collectionType: 'album',
+        });
+      }
+    } finally {
+      setSavingCollection(false);
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -307,14 +352,19 @@ function AlbumDetailsContent() {
                       </button>
                       <button
                         type="button"
+                        disabled={tracks.length === 0 || savingCollection}
                         onClick={() => {
                           setHeaderMenuOpen(false);
-                          openPlaylistPicker(tracks);
+                          handleToggleSaveAlbumToLibrary();
                         }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-white/10 font-semibold text-white text-left cursor-pointer"
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-white/10 font-semibold text-white text-left cursor-pointer disabled:opacity-40"
                       >
-                        <PlusCircle size={14} className="text-sky-400" />
-                        <span>Save Album to Playlists</span>
+                        {savedCollectionMatch ? (
+                          <CheckCircle2 size={14} className="text-[#1ed760]" />
+                        ) : (
+                          <PlusCircle size={14} className="text-sky-400" />
+                        )}
+                        <span>{savedCollectionMatch ? 'Saved in Library' : 'Save Album to Library'}</span>
                       </button>
                       <button
                         type="button"
@@ -423,12 +473,18 @@ function AlbumDetailsContent() {
 
                   <button
                     type="button"
-                    disabled={tracks.length === 0}
-                    onClick={() => openPlaylistPicker(tracks)}
-                    className="text-white/80 hover:text-white transition cursor-pointer disabled:opacity-40"
-                    title="Save Album to Playlist"
+                    disabled={tracks.length === 0 || savingCollection}
+                    onClick={handleToggleSaveAlbumToLibrary}
+                    className={`transition cursor-pointer disabled:opacity-40 ${
+                      savedCollectionMatch ? 'text-[#1ed760]' : 'text-white/80 hover:text-white'
+                    }`}
+                    title={savedCollectionMatch ? 'Saved in Library (Click to remove)' : 'Save Album to Library'}
                   >
-                    <PlusCircle size={24} strokeWidth={1.9} />
+                    {savedCollectionMatch ? (
+                      <CheckCircle2 size={24} strokeWidth={2} />
+                    ) : (
+                      <PlusCircle size={24} strokeWidth={1.9} />
+                    )}
                   </button>
 
                   {/* Download Trigger beside Add-to-Playlist */}
@@ -592,6 +648,17 @@ function AlbumDetailsContent() {
                             <>
                               <div className="fixed inset-0 z-30" onClick={() => setActiveTrackMenu(null)} />
                               <div className="absolute right-0 top-full mt-1 w-52 rounded-xl bg-[#181818] border border-white/15 shadow-2xl p-1.5 z-40 text-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playSongNext(track);
+                                    setActiveTrackMenu(null);
+                                  }}
+                                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-white/10 font-semibold text-[#1ed760] text-left cursor-pointer"
+                                >
+                                  <ListStart size={14} />
+                                  <span>Play Next</span>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => {

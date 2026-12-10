@@ -14,6 +14,7 @@ import {
   Sparkles,
   X,
   Mic,
+  ListStart,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useMusicPlayer } from '../../context/MusicPlayerContext';
@@ -69,6 +70,7 @@ function MusicSearchContent() {
     currentTrack,
     isPlaying,
     playSong,
+    playSongNext,
     togglePlayPause,
   } = useMusicPlayer();
 
@@ -125,19 +127,6 @@ function MusicSearchContent() {
       searchInputRef.current?.blur();
     }
   }, [initialQ]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const trimmed = query.trim();
-      setDebouncedQuery(trimmed);
-      setPage(1);
-      if (trimmed && trimmed.length >= 2) {
-        recordSearch(trimmed);
-      }
-    }, 350);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
 
   useEffect(() => {
     if (!debouncedQuery) {
@@ -407,7 +396,7 @@ function MusicSearchContent() {
                     const href = getBestMatchHref(topMatch);
 
                     return (
-                      <div className="lg:col-span-5 group relative rounded-2xl bg-gradient-to-br from-[#1ed760]/18 via-white/[0.04] to-transparent hover:from-[#1ed760]/25 p-5 sm:p-6 flex flex-col justify-between gap-5 transition">
+                      <div className="lg:col-span-5 group relative rounded-2xl bg-[linear-gradient(135deg,#154125_0%,#142e1d_58%,#131c16_100%)] hover:bg-[linear-gradient(135deg,#184b2b_0%,#163521_58%,#152119_100%)] p-5 sm:p-6 flex flex-col justify-between gap-5 transition-colors duration-300">
                         <div className="flex items-start justify-between gap-4">
                           <Link href={href} className="block shrink-0">
                             <div
@@ -438,7 +427,7 @@ function MusicSearchContent() {
                           <div className="min-w-0 space-y-1">
                             <Link
                               href={href}
-                              className="text-xl sm:text-2xl font-black text-white hover:text-[#1ed760] transition truncate block"
+                              className="text-xl sm:text-2xl font-black text-white group-hover:text-[#1ed760] transition truncate block"
                             >
                               {topMatch.title || topMatch.name}
                             </Link>
@@ -451,22 +440,33 @@ function MusicSearchContent() {
                           </div>
 
                           {isSong ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                isCurrentTop
-                                  ? togglePlayPause()
-                                  : playSong(topMatch, null, { useRadioQueue: true })
-                              }
-                              className="w-12 h-12 rounded-full bg-[#1ed760] hover:scale-105 text-black flex items-center justify-center shadow-[0_10px_28px_rgba(30,215,96,0.4)] transition cursor-pointer shrink-0"
-                              title={isCurrentTop && isPlaying ? 'Pause' : 'Play'}
-                            >
-                              {isCurrentTop && isPlaying ? (
-                                <Pause size={20} fill="currentColor" />
-                              ) : (
-                                <Play size={20} fill="currentColor" className="ml-0.5" />
-                              )}
-                            </button>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => playSongNext(topMatch)}
+                                className="w-10 h-10 rounded-full bg-black/45 hover:bg-[#1ed760] border border-white/15 hover:border-[#1ed760] text-white hover:text-black flex items-center justify-center transition cursor-pointer"
+                                title="Play Next"
+                                aria-label="Play Next"
+                              >
+                                <ListStart size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isCurrentTop
+                                    ? togglePlayPause()
+                                    : playSong(topMatch, null, { useRadioQueue: true })
+                                }
+                                className="w-12 h-12 rounded-full bg-[#1ed760] hover:scale-105 text-black flex items-center justify-center shadow-[0_10px_28px_rgba(30,215,96,0.4)] transition cursor-pointer shrink-0"
+                                title={isCurrentTop && isPlaying ? 'Pause' : 'Play'}
+                              >
+                                {isCurrentTop && isPlaying ? (
+                                  <Pause size={20} fill="currentColor" />
+                                ) : (
+                                  <Play size={20} fill="currentColor" className="ml-0.5" />
+                                )}
+                              </button>
+                            </div>
                           ) : (
                             <Link
                               href={href}
@@ -538,22 +538,33 @@ function MusicSearchContent() {
                             </div>
 
                             {isSong ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  isCurrentItem
-                                    ? togglePlayPause()
-                                    : playSong(item, null, { useRadioQueue: true })
-                                }
-                                className="w-9 h-9 rounded-full bg-[#1ed760]/15 hover:bg-[#1ed760] text-[#1ed760] hover:text-black flex items-center justify-center transition cursor-pointer shrink-0"
-                                title={isCurrentItem && isPlaying ? 'Pause' : 'Play'}
-                              >
-                                {isCurrentItem && isPlaying ? (
-                                  <Pause size={15} fill="currentColor" />
-                                ) : (
-                                  <Play size={15} fill="currentColor" className="ml-0.5" />
-                                )}
-                              </button>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => playSongNext(item)}
+                                  className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-[#1ed760] text-neutral-300 hover:text-black flex items-center justify-center transition cursor-pointer"
+                                  title="Play Next"
+                                  aria-label={`Play ${item.title} next`}
+                                >
+                                  <ListStart size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    isCurrentItem
+                                      ? togglePlayPause()
+                                      : playSong(item, null, { useRadioQueue: true })
+                                  }
+                                  className="w-9 h-9 rounded-full bg-[#1ed760]/15 hover:bg-[#1ed760] text-[#1ed760] hover:text-black flex items-center justify-center transition cursor-pointer shrink-0"
+                                  title={isCurrentItem && isPlaying ? 'Pause' : 'Play'}
+                                >
+                                  {isCurrentItem && isPlaying ? (
+                                    <Pause size={15} fill="currentColor" />
+                                  ) : (
+                                    <Play size={15} fill="currentColor" className="ml-0.5" />
+                                  )}
+                                </button>
+                              </div>
                             ) : (
                               <Link
                                 href={href}

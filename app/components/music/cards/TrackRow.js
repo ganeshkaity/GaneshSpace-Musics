@@ -1,8 +1,8 @@
 "use client";
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
-import { Play, Pause, Heart, Plus, Trash2, ArrowUp, ArrowDown, Disc3 } from 'lucide-react';
+import { Play, Pause, Heart, Plus, Trash2, ArrowUp, ArrowDown, Disc3, ListStart, Check } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import { formatDurationCompact } from '../../../lib/music/matchers';
 
@@ -20,11 +20,13 @@ export default function TrackRow({
     currentTrack,
     isPlaying,
     playSong,
+    playSongNext,
     togglePlayPause,
     favoriteIds,
     toggleFavorite,
     openPlaylistPicker,
   } = useMusicPlayer();
+  const [queuedNext, setQueuedNext] = useState(false);
 
   if (!song) return null;
   const isCurrent = currentTrack?.id === song.id;
@@ -105,6 +107,21 @@ export default function TrackRow({
             {formatDurationCompact(song.durationSec)}
           </span>
         )}
+        <button
+          type="button"
+          onClick={() => {
+            playSongNext(song);
+            setQueuedNext(true);
+            setTimeout(() => setQueuedNext(false), 1400);
+          }}
+          className={`p-1.5 rounded-full transition cursor-pointer ${
+            queuedNext ? 'text-[#1ed760]' : 'text-gray-400 hover:text-[#1ed760]'
+          }`}
+          title={queuedNext ? 'Added to Play Next' : 'Play Next'}
+          aria-label={`Play ${song.title} next`}
+        >
+          {queuedNext ? <Check size={15} /> : <ListStart size={15} />}
+        </button>
         <button
           type="button"
           onClick={() => toggleFavorite(song)}

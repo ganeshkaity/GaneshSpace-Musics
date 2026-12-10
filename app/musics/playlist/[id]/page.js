@@ -20,9 +20,11 @@ import {
   Disc3,
   AlertCircle,
   Check,
+  CheckCircle2,
   FileAudio,
   Search,
   X,
+  ListStart,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import AuthGuard from '../../../components/auth/AuthGuard';
@@ -54,9 +56,13 @@ function ProviderPlaylistContent() {
     shuffle,
     toggleShuffle,
     playSong,
+    playSongNext,
     togglePlayPause,
     playAlbumOrPlaylist,
     openPlaylistPicker,
+    playlists: userPlaylists,
+    createPlaylist,
+    deletePlaylist,
     favoriteIds,
     toggleFavorite,
     recordRecentPlaylist,
@@ -75,6 +81,43 @@ function ProviderPlaylistContent() {
   const [copiedShare, setCopiedShare] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [playlistQuery, setPlaylistQuery] = useState('');
+  const [savingCollection, setSavingCollection] = useState(false);
+
+  const savedCollectionMatch = useMemo(() => {
+    if (!playlist?.id || !Array.isArray(userPlaylists)) return null;
+    const sourceKey = `playlist:${playlist.id}`;
+    return (
+      userPlaylists.find(
+        (p) =>
+          p?.sourceId === sourceKey ||
+          (p?.name &&
+            playlist?.title &&
+            p.name.trim().toLowerCase() === playlist.title.trim().toLowerCase() &&
+            (p.tracks?.length || 0) === (playlist.tracks?.length || 0))
+      ) || null
+    );
+  }, [userPlaylists, playlist?.id, playlist?.title, playlist?.tracks?.length]);
+
+  const handleToggleSaveCollectionToLibrary = async () => {
+    if (!playlist || tracks.length === 0 || savingCollection) return;
+    setSavingCollection(true);
+    try {
+      if (savedCollectionMatch) {
+        await deletePlaylist(savedCollectionMatch.id);
+      } else {
+        await createPlaylist({
+          name: playlist.title || 'Saved Playlist',
+          description: playlist.subtitle || `Saved playlist from GaneshSpace Music`,
+          initialTracks: tracks,
+          coverImage: playlist.image || tracks[0]?.image || '',
+          sourceId: `playlist:${playlist.id}`,
+          collectionType: 'playlist',
+        });
+      }
+    } finally {
+      setSavingCollection(false);
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -389,14 +432,19 @@ function ProviderPlaylistContent() {
                     </button>
                     <button
                       type="button"
+                      disabled={tracks.length === 0 || savingCollection}
                       onClick={() => {
                         setHeaderMenuOpen(false);
-                        openPlaylistPicker(tracks);
+                        handleToggleSaveCollectionToLibrary();
                       }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-white/10 font-semibold text-white text-left cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-white/10 font-semibold text-white text-left cursor-pointer disabled:opacity-40"
                     >
-                      <PlusCircle size={14} className="text-sky-400" />
-                      <span>Save to My Playlists</span>
+                      {savedCollectionMatch ? (
+                        <CheckCircle2 size={14} className="text-[#1ed760]" />
+                      ) : (
+                        <PlusCircle size={14} className="text-sky-400" />
+                      )}
+                      <span>{savedCollectionMatch ? 'Saved in Library' : 'Save Playlist to Library'}</span>
                     </button>
                     <button
                       type="button"
@@ -494,12 +542,18 @@ function ProviderPlaylistContent() {
 
                   <button
                     type="button"
-                    disabled={tracks.length === 0}
-                    onClick={() => openPlaylistPicker(tracks)}
-                    className="text-white/80 hover:text-white transition cursor-pointer disabled:opacity-40"
-                    title="Save Tracks to My Playlist"
+                    disabled={tracks.length === 0 || savingCollection}
+                    onClick={handleToggleSaveCollectionToLibrary}
+                    className={`transition cursor-pointer disabled:opacity-40 ${
+                      savedCollectionMatch ? 'text-[#1ed760]' : 'text-white/80 hover:text-white'
+                    }`}
+                    title={savedCollectionMatch ? 'Saved in Library (Click to remove)' : 'Save Playlist to Library'}
                   >
-                    <PlusCircle size={24} strokeWidth={1.9} />
+                    {savedCollectionMatch ? (
+                      <CheckCircle2 size={24} strokeWidth={2} />
+                    ) : (
+                      <PlusCircle size={24} strokeWidth={1.9} />
+                    )}
                   </button>
 
                   {/* Download Trigger beside Add-to-Playlist with 2 options (Export Playlist / Download Songs) */}
@@ -667,6 +721,17 @@ function ProviderPlaylistContent() {
                           <>
                             <div className="fixed inset-0 z-30" onClick={() => setActiveTrackMenu(null)} />
                             <div className="absolute right-0 top-full mt-1 w-52 rounded-xl bg-[#181818] border border-white/15 shadow-2xl p-1.5 z-40 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playSongNext(track);
+                                  setActiveTrackMenu(null);
+                                }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-white/10 font-semibold text-[#1ed760] text-left cursor-pointer"
+                              >
+                                <ListStart size={14} />
+                                <span>Play Next</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {

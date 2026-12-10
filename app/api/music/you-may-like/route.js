@@ -11,6 +11,8 @@ export async function POST(request) {
     const page = Math.max(1, Number(body?.page || 1));
     const limit = Math.min(24, Math.max(6, Number(body?.limit || 12)));
     const artworkSource = body?.artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+    const excludeIds = Array.isArray(body?.excludeIds) ? body.excludeIds : [];
+    const excludeTitles = Array.isArray(body?.excludeTitles) ? body.excludeTitles : [];
 
     const data = await getYouMayLikeFeed({
       artists,
@@ -18,6 +20,8 @@ export async function POST(request) {
       page,
       limit,
       artworkSource,
+      excludeIds,
+      excludeTitles,
     });
 
     return NextResponse.json({

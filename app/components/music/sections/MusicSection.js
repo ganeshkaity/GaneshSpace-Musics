@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { MusicCardSkeletonItem } from './MusicSkeletons';
+import HorizontalScrollWrapper from './HorizontalScrollWrapper';
 
 export default function MusicSection({
   title,
@@ -124,9 +125,10 @@ export default function MusicSection({
           )}
         </div>
       ) : (
-        <div
-          ref={scrollRef}
+        <HorizontalScrollWrapper
+          scrollRef={scrollRef}
           onScroll={handleHorizontalScroll}
+          hasMore={Boolean(onLoadMore && hasMore)}
           className={
             rows === 2
               ? `grid grid-flow-col grid-rows-2 auto-cols-[180px] sm:auto-cols-[205px] gap-3 overflow-x-auto no-scrollbar smooth-scroll-gpu pb-2 -mx-1 px-1 ${horizontalClass}`
@@ -138,7 +140,7 @@ export default function MusicSection({
           {onLoadMore && hasMore && (
             <div ref={sentinelRef} aria-hidden="true" className="w-4 shrink-0" />
           )}
-        </div>
+        </HorizontalScrollWrapper>
       )}
     </section>
   );

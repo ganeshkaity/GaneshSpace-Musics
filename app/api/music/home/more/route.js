@@ -3,7 +3,12 @@ import { getHomeSectionPage } from '../../../../lib/music/musicService';
 
 export const dynamic = 'force-dynamic';
 
-const ALLOWED_SECTIONS = new Set(['trending', 'new_releases', 'popular_artists']);
+const ALLOWED_SECTIONS = new Set([
+  'trending',
+  'new_releases',
+  'popular_artists',
+  'recommended_playlists',
+]);
 
 export async function GET(request) {
   try {

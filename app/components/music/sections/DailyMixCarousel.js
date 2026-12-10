@@ -6,11 +6,33 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Disc3, ListMusic, Loader2, Pause, Play, Shuffle, X } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
-import { generateAlgorithmicNextQueue } from '../../../lib/music/musicService';
+import { fetchAlgorithmicQueue } from '../../../lib/music/queueAlgorithm';
 import { formatDurationCompact } from '../../../lib/music/matchers';
 
 const AUTO_SLIDE_MS = 10000;
 const TRANSITION_MS = 450;
+
+const VIBE_MATCHERS = [
+  { label: 'Romantic', regex: /\b(love|ishq|dil|pyaar|pyar|romantic|mohabbat|jaan|heart|tera|mere)\b/i },
+  { label: 'Sad & Soulful', regex: /\b(sad|dard|bewafa|udaas|heartbreak|tanha|alone|cry|breakup|broken)\b/i },
+  { label: 'Lo-Fi & Chill', regex: /\b(lofi|lo-fi|slowed|reverb|chill|unplugged|acoustic|night|sleep)\b/i },
+  { label: 'Party & Dance', regex: /\b(party|dance|club|dj|remix|bhangra|bass|swag|nach|nachle|beat)\b/i },
+  { label: 'Sufi & Devotional', regex: /\b(sufi|qawwali|maula|bhakti|aarti|chalisa|mantra|shiva|krishna|ram|ganesh|allah)\b/i },
+  { label: 'Hip-Hop & Rap', regex: /\b(rap|hip hop|hip-hop|drill|trap|freestyle|cypher|gang)\b/i },
+];
+
+function inferTrackVibe(song) {
+  if (!song) return '';
+  const explicitGenre = String(song.genre || '').trim();
+  if (explicitGenre && !/^music|indian|bollywood|pop$/i.test(explicitGenre)) {
+    return explicitGenre;
+  }
+  const text = `${song.title || ''} ${song.albumName || ''} ${song.subtitle || ''}`;
+  for (const m of VIBE_MATCHERS) {
+    if (m.regex.test(text)) return m.label;
+  }
+  return explicitGenre || '';
+}
 
 function dedupeById(list = []) {
   const seen = new Set();
@@ -130,6 +152,113 @@ export default function DailyMixCarousel({
       ...trendingSongs.slice().reverse(),
     ]);
 
+    // Extract genre, vibe, language & heavy-rotation artists from user's recently played history
+    const recentPool = dedupeById(recentlyPlayed);
+    const vibeCounts = new Map();
+    const vibeTracks = new Map();
+    const recentLangCounts = new Map();
+    const recentArtistCounts = new Map();
+    const recentArtistTracks = new Map();
+
+    for (const s of recentPool) {
+      const vibe = inferTrackVibe(s);
+      if (vibe) {
+        vibeCounts.set(vibe, (vibeCounts.get(vibe) || 0) + 1);
+        if (!vibeTracks.has(vibe)) vibeTracks.set(vibe, []);
+        vibeTracks.get(vibe).push(s);
+      }
+      const sLang = String(s?.language || '').trim().toLowerCase();
+      if (sLang) {
+        recentLangCounts.set(sLang, (recentLangCounts.get(sLang) || 0) + 1);
+      }
+      const rawArt = Array.isArray(s?.artists) && s.artists.length > 0
+        ? s.artists.map((a) => a?.name).filter(Boolean)
+        : String(s?.primaryArtistsText || '').split(',').map((n) => n.trim()).filter(Boolean);
+      for (const aName of rawArt) {
+        recentArtistCounts.set(aName, (recentArtistCounts.get(aName) || 0) + 1);
+        if (!recentArtistTracks.has(aName)) recentArtistTracks.set(aName, []);
+        recentArtistTracks.get(aName).push(s);
+      }
+    }
+
+    const sortedVibes = Array.from(vibeCounts.entries()).sort((a, b) => b[1] - a[1]);
+    const sortedLangs = Array.from(recentLangCounts.entries()).sort((a, b) => b[1] - a[1]);
+    const sortedRecentArtists = Array.from(recentArtistCounts.entries()).sort((a, b) => b[1] - a[1]);
+
+    const topGenre = sortedVibes[0]?.[0] || '';
+    const secondGenre = sortedVibes[1]?.[0] || '';
+    const recentPrimaryLang = sortedLangs[0]?.[0] || selectedLang;
+    const recentSecondaryLang =
+      sortedLangs.find(([l]) => l !== recentPrimaryLang)?.[0] || '';
+
+    const capLabel = (str) =>
+      String(str || '').replace(/\b\w/g, (c) => c.toUpperCase());
+
+    // Banner 5: Dominant Recently Played Genre / Vibe Mix (Teal / Emerald)
+    const banner5Title = topGenre
+      ? `${capLabel(topGenre)} Taste Mix`
+      : `${capLabel(recentPrimaryLang)} Mood Mix`;
+    const banner5Seeds = topGenre
+      ? vibeTracks.get(topGenre) || recentPool.slice(0, 6)
+      : recentPool.slice(0, 6);
+    const banner5Tracks = dedupeById([...banner5Seeds, ...recommendedForYou, ...trendingSongs]).slice(0, 20);
+
+    // Banner 6: Latest Song Genre Radio ("Because You Listened to ...") (Rose / Crimson)
+    const anchorSong1 = recentPool[0] || favorites[0] || trendingSongs[0] || null;
+    const banner6Title = anchorSong1?.title
+      ? `Vibes Like ${anchorSong1.title}`
+      : 'Your Listening Radio';
+    const banner6Subtitle = anchorSong1?.primaryArtistsText
+      ? `Tailored around ${anchorSong1.title} by ${anchorSong1.primaryArtistsText}.`
+      : 'Seamless tracks matched to what you just streamed.';
+    const banner6Tracks = dedupeById([
+      ...(anchorSong1 ? [anchorSong1] : []),
+      ...recommendedForYou,
+      ...trendingSongs,
+    ]).slice(0, 20);
+
+    // Banner 7: Heavy-Rotation Artists From Recently Played (Cyan / Blue)
+    const topRecArt1 = sortedRecentArtists[0]?.[0] || artistNames[0] || '';
+    const topRecArt2 = sortedRecentArtists[1]?.[0] || artistNames[1] || '';
+    const banner7Title =
+      topRecArt1 && topRecArt2
+        ? `${topRecArt1} & ${topRecArt2}`
+        : topRecArt1
+          ? `${topRecArt1} Session`
+          : 'Recent Artists Blend';
+    const banner7Seeds = dedupeById([
+      ...(recentArtistTracks.get(topRecArt1) || []),
+      ...(recentArtistTracks.get(topRecArt2) || []),
+      ...recentPool.slice(0, 5),
+    ]);
+    const banner7Tracks = dedupeById([...banner7Seeds, ...recommendedForYou, ...mostPlayedWeekly]).slice(0, 20);
+
+    // Banner 8: Secondary Recent Genre / Language Blend (Slate / Indigo)
+    const banner8Title = secondGenre
+      ? `${capLabel(secondGenre)} Mix`
+      : recentSecondaryLang
+        ? `${capLabel(recentSecondaryLang)} Crossover Mix`
+        : `${selectedLangLabel} Acoustic & Soul`;
+    const banner8Seeds = secondGenre
+      ? vibeTracks.get(secondGenre) || []
+      : recentSecondaryLang
+        ? recentPool.filter((s) => String(s?.language || '').toLowerCase() === recentSecondaryLang)
+        : recentPool.slice(2, 8);
+    const banner8Tracks = dedupeById([...banner8Seeds, ...mostPlayedWeekly, ...trendingSongs]).slice(0, 20);
+
+    // Banner 9: Deep Recent Taste Rewind (Orange / Coral)
+    const anchorSong2 = recentPool[2] || recentPool[1] || favorites[1] || trendingSongs[2] || null;
+    const banner9Title = 'Recent Taste Rewind';
+    const banner9Subtitle = recentPool.length >= 2
+      ? `Mixed from your recent listens, genre DNA, and ${capLabel(recentPrimaryLang)} favorites.`
+      : 'Curated mix of classics and recommendations tuned to your stream.';
+    const banner9Tracks = dedupeById([
+      ...recentPool.slice(1, 8),
+      ...favorites.slice(0, 6),
+      ...recommendedForYou,
+      ...trendingSongs,
+    ]).slice(0, 20);
+
     return [
       {
         id: 'daily-top-20',
@@ -181,6 +310,7 @@ export default function DailyMixCarousel({
         title: `Fresh ${selectedLangLabel} Discovery`,
         subtitle: 'Fresh radio picks and deep cuts tuned to your mood.',
         tracks: discoveryPool,
+        forceAlgoFill: true,
         cardGradient: 'from-[#34163d] via-[#230e2a] to-[#140818] border-fuchsia-400/25',
         badgeClass: 'bg-fuchsia-400/15 text-fuchsia-300',
         buttonClass: 'bg-fuchsia-400 hover:bg-fuchsia-300 text-black',
@@ -188,6 +318,93 @@ export default function DailyMixCarousel({
         dotActiveClass: 'bg-fuchsia-400',
         secondaryHref: '/musics/search',
         secondaryLabel: 'Explore',
+      },
+      {
+        id: 'recent-top-genre-mix',
+        badge: 'Recent Genre Mix',
+        title: banner5Title,
+        subtitle: topGenre
+          ? `Inspired by the ${topGenre.toLowerCase()} vibes in your recent listening.`
+          : 'Built from the dominant sound of your recent listening.',
+        tracks: banner5Tracks,
+        seedSong: banner5Seeds[0] || anchorSong1,
+        mixLanguage: recentPrimaryLang,
+        forceAlgoFill: true,
+        cardGradient: 'from-[#10393b] via-[#0c2729] to-[#07181a] border-teal-400/25',
+        badgeClass: 'bg-teal-400/15 text-teal-300',
+        buttonClass: 'bg-teal-400 hover:bg-teal-300 text-black',
+        shuffleClass: 'hover:text-teal-300',
+        dotActiveClass: 'bg-teal-400',
+        secondaryHref: '/musics/library?tab=recent',
+        secondaryLabel: 'Recent',
+      },
+      {
+        id: 'recent-inspired-radio',
+        badge: 'Recent Song Radio',
+        title: banner6Title,
+        subtitle: banner6Subtitle,
+        tracks: banner6Tracks,
+        seedSong: anchorSong1,
+        mixLanguage: anchorSong1?.language || recentPrimaryLang,
+        forceAlgoFill: true,
+        cardGradient: 'from-[#451526] via-[#2e0e19] to-[#1b070e] border-rose-400/25',
+        badgeClass: 'bg-rose-400/15 text-rose-300',
+        buttonClass: 'bg-rose-400 hover:bg-rose-300 text-black',
+        shuffleClass: 'hover:text-rose-300',
+        dotActiveClass: 'bg-rose-400',
+        secondaryHref: anchorSong1?.id ? `/musics/song/${encodeURIComponent(anchorSong1.id)}` : '/musics/search',
+        secondaryLabel: 'Track Info',
+      },
+      {
+        id: 'recent-artists-session',
+        badge: 'Heavy Rotation',
+        title: banner7Title,
+        subtitle: 'Non-stop mix of artists you played most in recent sessions.',
+        tracks: banner7Tracks,
+        seedSong: banner7Seeds[0] || anchorSong1,
+        mixLanguage: recentPrimaryLang,
+        forceAlgoFill: true,
+        cardGradient: 'from-[#112d4a] via-[#0b1f33] to-[#06121f] border-cyan-400/25',
+        badgeClass: 'bg-cyan-400/15 text-cyan-300',
+        buttonClass: 'bg-cyan-400 hover:bg-cyan-300 text-black',
+        shuffleClass: 'hover:text-cyan-300',
+        dotActiveClass: 'bg-cyan-400',
+        secondaryHref: '/musics/library?tab=artists',
+        secondaryLabel: 'Artists',
+      },
+      {
+        id: 'recent-secondary-vibe',
+        badge: 'Taste Blend',
+        title: banner8Title,
+        subtitle: 'Fresh genre & mood picks complementing your recently streamed songs.',
+        tracks: banner8Tracks,
+        seedSong: banner8Seeds[0] || anchorSong2,
+        mixLanguage: recentSecondaryLang || recentPrimaryLang,
+        forceAlgoFill: true,
+        cardGradient: 'from-[#281e4a] via-[#1b1433] to-[#100b21] border-indigo-400/25',
+        badgeClass: 'bg-indigo-400/15 text-indigo-300',
+        buttonClass: 'bg-indigo-400 hover:bg-indigo-300 text-black',
+        shuffleClass: 'hover:text-indigo-300',
+        dotActiveClass: 'bg-indigo-400',
+        secondaryHref: '/musics/search',
+        secondaryLabel: 'Browse',
+      },
+      {
+        id: 'recent-taste-rewind',
+        badge: 'Listening Rewind',
+        title: banner9Title,
+        subtitle: banner9Subtitle,
+        tracks: banner9Tracks,
+        seedSong: anchorSong2 || anchorSong1,
+        mixLanguage: recentPrimaryLang,
+        forceAlgoFill: true,
+        cardGradient: 'from-[#421f11] via-[#2c150b] to-[#190b05] border-orange-400/25',
+        badgeClass: 'bg-orange-400/15 text-orange-300',
+        buttonClass: 'bg-orange-400 hover:bg-orange-300 text-black',
+        shuffleClass: 'hover:text-orange-300',
+        dotActiveClass: 'bg-orange-400',
+        secondaryHref: '/musics/library?tab=recent',
+        secondaryLabel: 'History',
       },
     ];
   }, [
@@ -197,6 +414,7 @@ export default function DailyMixCarousel({
     recentlyPlayed,
     favorites,
     recommendedForYou,
+    selectedLang,
     selectedLangLabel,
   ]);
 
@@ -287,33 +505,30 @@ export default function DailyMixCarousel({
     async (card) => {
       if (!card) return [];
       const baseTracks = Array.isArray(card.tracks) ? card.tracks : [];
-      if (baseTracks.length >= 15 && card.id !== 'discovery-night-mix') {
+      if (baseTracks.length >= 15 && !card.forceAlgoFill) {
         return baseTracks.slice(0, 20);
       }
 
       const seedTrack =
-        baseTracks[0] || recentlyPlayed[0] || favorites[0] || trendingSongs[0] || null;
-      const excludeIds = card.id === 'discovery-night-mix'
-        ? []
-        : baseTracks.map((t) => String(t.id));
+        card.seedSong || baseTracks[0] || recentlyPlayed[0] || favorites[0] || trendingSongs[0] || null;
+      const keepSeedTracks = card.forceAlgoFill ? baseTracks.slice(0, 4) : baseTracks;
+      const excludeIds = keepSeedTracks.map((t) => String(t.id));
+      const mixLang = (card.mixLanguage || selectedLang || 'hindi').toLowerCase();
 
-      const algoSongs = await generateAlgorithmicNextQueue({
-        currentSong: seedTrack,
-        language: selectedLang,
-        preferredLanguages: userProfile?.preferredLanguages || [selectedLang],
+      const algoSongs = await fetchAlgorithmicQueue({
+        seedSong: seedTrack,
+        excludeIds,
+        excludeTitles: keepSeedTracks.map((t) => t?.title).filter(Boolean),
         followedArtists,
         selectedArtists: userProfile?.selectedArtists || [],
-        favorites,
-        recentlyPlayed,
-        excludeIds,
-        limit: 20,
+        preferredLanguages: Array.from(
+          new Set([mixLang, ...(userProfile?.preferredLanguages || [selectedLang])])
+        ),
         artworkSource,
+        limit: 20,
       });
 
-      if (card.id === 'discovery-night-mix') {
-        return dedupeById([...algoSongs, ...baseTracks]).slice(0, 20);
-      }
-      return dedupeById([...baseTracks, ...algoSongs]).slice(0, 20);
+      return dedupeById([...keepSeedTracks, ...algoSongs, ...baseTracks]).slice(0, 20);
     },
     [
       selectedLang,
@@ -389,7 +604,7 @@ export default function DailyMixCarousel({
       }
     }
 
-    if (Array.isArray(card.tracks) && card.tracks.length > 0 && card.id !== 'discovery-night-mix') {
+    if (Array.isArray(card.tracks) && card.tracks.length > 0 && !card.forceAlgoFill) {
       playAlbumOrPlaylist(card.tracks, { shuffleStart });
       return;
     }
@@ -523,72 +738,79 @@ export default function DailyMixCarousel({
                       openMixDetailsPage(card);
                     }
                   }}
-                  className={`relative w-full h-[196px] sm:h-[168px] rounded-2xl bg-gradient-to-br ${card.cardGradient} border p-5 sm:p-6 shadow-xl flex flex-col sm:flex-row sm:items-end justify-between gap-4 cursor-pointer`}
+                  className={`relative w-full h-[188px] sm:h-[150px] rounded-2xl bg-gradient-to-br ${card.cardGradient} border p-4 sm:px-5 sm:py-4 shadow-xl flex flex-col justify-between gap-1.5 cursor-pointer`}
                 >
-                  {/* Top-Right Corner Mix Queue List Icon (no border or box, matches Shuffle style) */}
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onTouchStart={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setQueueModalCard(card);
-                    }}
-                    className={`absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-10 p-2.5 rounded-full text-neutral-200 ${card.shuffleClass} hover:bg-white/10 transition cursor-pointer`}
-                    title={`View ${card.title} queue`}
-                    aria-label={`View ${card.title} queue`}
-                  >
-                    <ListMusic size={19} />
-                  </button>
-
-                  <div className="space-y-1.5 min-w-0 pr-12 sm:pr-10">
+                  {/* Top Row: Tag Badge Left + Queue List Icon Right */}
+                  <div className="flex items-center justify-between gap-3">
                     <span
                       className={`inline-block px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider ${card.badgeClass}`}
                     >
                       {card.badge}
                     </span>
-                    <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white truncate">
-                      {card.title}
-                    </h2>
-                    <p className="text-xs sm:text-sm text-neutral-300 line-clamp-2">
-                      {card.subtitle}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-1">
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handlePlayCard(card)}
-                        className={`px-5 py-2.5 rounded-full font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg transition active:scale-95 cursor-pointer disabled:opacity-60 ${card.buttonClass}`}
-                      >
-                        {isBusy ? (
-                          <Loader2 size={16} className="animate-spin" />
-                        ) : (
-                          <Play size={16} fill="currentColor" />
-                        )}
-                        <span>Play Mix</span>
-                      </button>
-
-                      <Link
-                        href={card.secondaryHref}
-                        className="px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-xs sm:text-sm transition"
-                      >
-                        {card.secondaryLabel}
-                      </Link>
-                    </div>
 
                     <button
                       type="button"
-                      disabled={isBusy}
-                      onClick={() => handlePlayCard(card, { shuffleStart: true })}
-                      className={`p-2.5 rounded-full text-neutral-200 ${card.shuffleClass} hover:bg-white/10 transition cursor-pointer disabled:opacity-60`}
-                      title={`Shuffle ${card.title}`}
-                      aria-label={`Shuffle ${card.title}`}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setQueueModalCard(card);
+                      }}
+                      className={`p-1.5 -mr-1 -mt-1 rounded-full text-neutral-200 ${card.shuffleClass} hover:bg-white/10 transition cursor-pointer shrink-0`}
+                      title={`View ${card.title} queue`}
+                      aria-label={`View ${card.title} queue`}
                     >
-                      <Shuffle size={19} />
+                      <ListMusic size={19} />
                     </button>
+                  </div>
+
+                  {/* Bottom Block: Full-Width Main Title tightly paired with 2-line Description + Right Buttons */}
+                  <div className="space-y-1">
+                    <h2 className="w-full text-xl sm:text-2xl lg:text-[26px] font-black tracking-tight text-white leading-tight truncate">
+                      {card.title}
+                    </h2>
+
+                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-4">
+                      <p className="text-xs sm:text-sm text-neutral-300 line-clamp-2 leading-snug min-w-0 flex-1">
+                        {card.subtitle}
+                      </p>
+
+                      <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handlePlayCard(card)}
+                            className={`px-4 sm:px-5 py-2 rounded-full font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg transition active:scale-95 cursor-pointer disabled:opacity-60 ${card.buttonClass}`}
+                          >
+                            {isBusy ? (
+                              <Loader2 size={15} className="animate-spin" />
+                            ) : (
+                              <Play size={15} fill="currentColor" />
+                            )}
+                            <span>Play Mix</span>
+                          </button>
+
+                          <Link
+                            href={card.secondaryHref}
+                            className="px-3.5 sm:px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-xs sm:text-sm transition"
+                          >
+                            {card.secondaryLabel}
+                          </Link>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handlePlayCard(card, { shuffleStart: true })}
+                          className={`p-2 rounded-full text-neutral-200 ${card.shuffleClass} hover:bg-white/10 transition cursor-pointer disabled:opacity-60`}
+                          title={`Shuffle ${card.title}`}
+                          aria-label={`Shuffle ${card.title}`}
+                        >
+                          <Shuffle size={18} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>

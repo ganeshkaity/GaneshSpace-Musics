@@ -145,6 +145,7 @@ export function MusicPlayerProvider({ children }) {
   const preQueueLengthRef = useRef(0);
   const radioExcludeIdsRef = useRef([]);
   const radioExcludeTitlesRef = useRef([]);
+  const recentlyPlayedRef = useRef([]);
   const playNextRef = useRef(null);
   const radioRequestIdRef = useRef(0);
   const endlessPrefetchingRef = useRef(false);
@@ -227,7 +228,8 @@ export function MusicPlayerProvider({ children }) {
     repeatModeRef.current = repeatMode;
     playbackRateRef.current = playbackRate;
     isPlayingRef.current = isPlaying;
-  }, [currentTrack, effectiveSource, uid, settings, shuffle, repeatMode, playbackRate, isPlaying]);
+    recentlyPlayedRef.current = Array.isArray(recentlyPlayed) ? recentlyPlayed : [];
+  }, [currentTrack, effectiveSource, uid, settings, shuffle, repeatMode, playbackRate, isPlaying, recentlyPlayed]);
 
   // Restore saved playback speed on mount before/outside auth restore
   useEffect(() => {
@@ -618,11 +620,15 @@ export function MusicPlayerProvider({ children }) {
       const activeQueue = Array.isArray(baseQueue) && baseQueue.length > 0 ? baseQueue : queueRef.current;
       const extraIds = radioExcludeIdsRef.current || [];
       const extraTitles = radioExcludeTitlesRef.current || [];
+      const recent25 = (recentlyPlayedRef.current || []).slice(0, 25);
+      const recent25Ids = recent25.map((t) => t?.id).filter(Boolean).map((v) => String(v));
+      const recent25Titles = recent25.map((t) => t?.title).filter(Boolean);
+
       const excludeIds = Array.from(
-        new Set([...activeQueue.map((t) => t?.id).filter(Boolean), ...extraIds])
+        new Set([...activeQueue.map((t) => t?.id).filter(Boolean), ...extraIds, ...recent25Ids])
       );
       const excludeTitles = Array.from(
-        new Set([...activeQueue.map((t) => t?.title).filter(Boolean), ...extraTitles])
+        new Set([...activeQueue.map((t) => t?.title).filter(Boolean), ...extraTitles, ...recent25Titles])
       );
       const prefLangs =
         (Array.isArray(userProfile?.preferredLanguages) && userProfile.preferredLanguages.length > 0
@@ -645,9 +651,14 @@ export function MusicPlayerProvider({ children }) {
       if (reqId !== null && reqId !== radioRequestIdRef.current) return [];
       if (!Array.isArray(incoming) || incoming.length === 0) return [];
 
-      const blockedIdSet = new Set(extraIds.map((idVal) => String(idVal)));
+      const blockedIdSet = new Set([
+        ...extraIds.map((idVal) => String(idVal)),
+        ...recent25Ids,
+      ]);
       const blockedTitleSet = new Set(
-        extraTitles.map((t) => getNormalizedTitleKey({ title: t })).filter(Boolean)
+        [...extraTitles, ...recent25Titles]
+          .map((t) => getNormalizedTitleKey({ title: t }))
+          .filter(Boolean)
       );
 
       let addedTracks = [];
@@ -787,9 +798,83 @@ export function MusicPlayerProvider({ children }) {
     setQueue((prev) => {
       const existingIds = new Set(prev.map((s) => s.id));
       const merged = [...prev, ...items.filter((i) => !existingIds.has(i.id))];
-      if (prev.length === 0) setQueueIndex(0);
+      if (prev.length === 0) {
+        queueIndexRef.current = 0;
+        setQueueIndex(0);
+      }
+      queueRef.current = merged;
       return merged;
     });
+  }, []);
+
+  const playSongNext = useCallback(
+    async (song) => {
+      if (!song?.id) return;
+      const prev = queueRef.current || [];
+      const curIdx = queueIndexRef.current;
+
+      // Nothing playing yet -> start this song directly with radio queue
+      if (prev.length === 0 || curIdx < 0) {
+        await playSong(song, null, { useRadioQueue: true });
+        return;
+      }
+
+      // If requested song is already the very next track, keep queue as-is
+      if (prev[curIdx + 1]?.id === song.id) {
+        return;
+      }
+
+      // Remove any duplicate occurrence strictly after curIdx so we move/insert cleanly right after current song
+      const beforeAndCurrent = prev.slice(0, curIdx + 1);
+      const remainingUpcoming = prev
+        .slice(curIdx + 1)
+        .filter((item) => String(item?.id || '') !== String(song.id));
+
+      const nextQueue = [...beforeAndCurrent, song, ...remainingUpcoming].slice(0, 120);
+      queueRef.current = nextQueue;
+      setQueue(nextQueue);
+    },
+    [playSong]
+  );
+
+  const reorderQueue = useCallback((fromIndex, toIndex) => {
+    const prev = queueRef.current || [];
+    if (
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= prev.length ||
+      toIndex >= prev.length ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
+
+    const next = [...prev];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+
+    const curIdx = queueIndexRef.current;
+    let nextCurIdx = curIdx;
+    if (curIdx === fromIndex) {
+      nextCurIdx = toIndex;
+    } else if (fromIndex < curIdx && toIndex >= curIdx) {
+      nextCurIdx = curIdx - 1;
+    } else if (fromIndex > curIdx && toIndex <= curIdx) {
+      nextCurIdx = curIdx + 1;
+    }
+
+    if (preQueueLengthRef.current > 0) {
+      if (fromIndex < preQueueLengthRef.current && toIndex >= preQueueLengthRef.current) {
+        preQueueLengthRef.current = Math.max(0, preQueueLengthRef.current - 1);
+      } else if (fromIndex >= preQueueLengthRef.current && toIndex < preQueueLengthRef.current) {
+        preQueueLengthRef.current += 1;
+      }
+    }
+
+    queueRef.current = next;
+    queueIndexRef.current = nextCurIdx;
+    setQueue(next);
+    setQueueIndex(nextCurIdx);
   }, []);
 
   const removeFromQueue = useCallback(
@@ -1082,10 +1167,6 @@ export function MusicPlayerProvider({ children }) {
     const q = queueRef.current;
     const idx = queueIndexRef.current;
     if (q.length === 0) return;
-    if (audioRef.current && audioRef.current.currentTime > 3) {
-      audioRef.current.currentTime = 0;
-      return;
-    }
     const prevIdx = idx - 1 < 0 ? (repeatModeRef.current === 'all' ? q.length - 1 : 0) : idx - 1;
     queueIndexRef.current = prevIdx;
     setQueueIndex(prevIdx);
@@ -1506,6 +1587,8 @@ export function MusicPlayerProvider({ children }) {
     playSong,
     playAlbumOrPlaylist,
     addToQueue,
+    playSongNext,
+    reorderQueue,
     removeFromQueue,
     clearQueue,
     playNext,

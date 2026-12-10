@@ -9,10 +9,10 @@ import {
 import { getMusicHomeFeed } from '../music/musicService';
 
 const OPENROUTER_MODELS = [
-  'meta-llama/llama-3.3-70b-instruct:free',
-  'google/gemma-3-27b-it:free',
-  'mistralai/mistral-small-3.1-24b-instruct:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'nvidia/nemotron-3.5-lightning:free',
   'openrouter/free',
+  'google/gemma-4-31b-it:free',
 ];
 
 const SCHEDULER_DOC = 'systemConfig/notificationScheduler';
@@ -71,35 +71,35 @@ function wrapTextLines(text = '', maxCharsPerLine = 26, maxLines = 2) {
 }
 
 function pickFallbackCornyCopy(song) {
-  const title = song?.title || 'yeh gaana';
-  const artist = song?.primaryArtistsText || 'tumhare favorite singer';
+  const title = song?.title || 'this track';
+  const artist = song?.primaryArtistsText || 'your favorite artist';
   const templates = [
     {
-      title: `Aaj toh bas "${title}" hi chalega`,
-      body: `Sab kaam chhodo yaar — ${artist} ki yeh vibe bilkul miss mat karo.`,
-      bannerTagline: 'Headphones lagao, vibe aa rahi hai',
+      title: `Too hot to skip "${title}"`,
+      body: `Drop what you are doing — ${artist} just set your whole mood on fire.`,
+      bannerTagline: 'Turn the volume all the way up',
     },
     {
-      title: `Dil garden-garden ho jayega sunke`,
-      body: `Wi-Fi se zyada strong connection toh aaj ${artist} ke saath lag raha hai!`,
-      bannerTagline: 'Full volume pe bajne do aaj',
+      title: `Warning: "${title}" is dangerously catchy`,
+      body: `Zero skips allowed. Hit play and let ${artist} steal your attention.`,
+      bannerTagline: 'Your next obsession starts now',
     },
     {
-      title: `Bas ek tap aur mood ekdum mast!`,
-      body: `${artist} ka "${title}" aaj tumhara poora din set kar dega, pakka promise.`,
-      bannerTagline: 'Repeat button pe haath rakh lo',
+      title: `Is it hot in here or is it ${artist}?`,
+      body: `Your headphones miss you — press play on "${title}" right now.`,
+      bannerTagline: 'Instant mood upgrade inside',
     },
     {
-      title: `Chai aur "${title}" — best combo ever`,
-      body: `Earphones lagao — ${artist} ne aaj full feels daal diye hain track mein.`,
-      bannerTagline: 'No skips allowed wali vibe',
+      title: `Cancel your plans, "${title}" is calling`,
+      body: `${artist} brought pure main-character energy. One tap and you are hooked.`,
+      bannerTagline: 'Pure heat for your playlist',
     },
   ];
   return templates[Math.floor(Math.random() * templates.length)];
 }
 
 /**
- * Generates catchy, slightly corny Hinglish notification copy using OpenRouter free AI models.
+ * Generates hot, corny, catchy English notification copy using OpenRouter free AI models.
  */
 export async function generateCornyNotificationCopy(song) {
   const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
@@ -111,13 +111,14 @@ export async function generateCornyNotificationCopy(song) {
   }
 
   const prompt = [
-    `Write a super catchy, playful, slightly corny HINGLISH (natural Hindi + English mixed, written ONLY in Latin/English letters — NO Devanagari script) push notification promoting the song "${title}" by ${artist} on GaneshSpace Music.`,
+    `Write a bold, hot, delightfully corny, and ultra-catchy ENGLISH push notification promoting the song "${title}" by ${artist} on GaneshSpace Music.`,
     'Rules:',
+    '- Write strictly in crisp natural ENGLISH only (no Hinglish, no non-English words except the song or artist name).',
+    '- Make it cheeky, flirty-fun, witty, and irresistible to tap — never boring or robotic.',
     '- Return strictly valid JSON with keys: "title", "body", "bannerTagline".',
-    '- Write in fun Desi Hinglish (e.g. "Yaar yeh suno", "Mood ekdum set", "Dil bol raha hai play karo", "Vibe check pass").',
-    '- "title": <= 52 characters, punchy and catchy (no hashtags).',
-    '- "body": <= 115 characters, witty/corny Hinglish charm inviting them to hit play.',
-    '- "bannerTagline": <= 44 characters, crisp Hinglish poster headline.',
+    '- "title": <= 50 characters, punchy hook (no hashtags).',
+    '- "body": <= 115 characters, clever/corny one-liner tempting them to press play now.',
+    '- "bannerTagline": <= 42 characters, crisp poster headline.',
     '- No markdown fences, no extra text outside JSON.',
   ].join('\n');
 
@@ -137,12 +138,13 @@ export async function generateCornyNotificationCopy(song) {
         body: JSON.stringify({
           model,
           temperature: 0.95,
-          max_tokens: 180,
+          max_tokens: 700,
+          reasoning: { effort: 'none' },
           messages: [
             {
               role: 'system',
               content:
-                'You are a fun Hinglish music copywriter. Always respond in natural Roman-script Hinglish as strict JSON only.',
+                'You are a witty, cheeky music copywriter. Respond strictly in crisp natural English as valid JSON only.',
             },
             { role: 'user', content: prompt },
           ],
@@ -196,7 +198,7 @@ export async function generateAndUploadSongBanner({ song, bannerTagline = '' }) 
 
   try {
     const posterDataUrl = await fetchImageAsDataUrl(song.image || '');
-    const headlineLines = wrapTextLines(bannerTagline || 'Vibe check pass ho gaya', 24, 2);
+    const headlineLines = wrapTextLines(bannerTagline || 'Turn up the heat and hit play', 24, 2);
     const songTitle = String(song.title || 'Trending Mix').slice(0, 34);
     const artistText = String(song.primaryArtistsText || song.subtitle || 'GaneshSpace Music').slice(0, 44);
 

@@ -149,6 +149,11 @@ export function AuthProvider({ children }) {
     if (!auth) throw new Error('Firebase Authentication is not configured.');
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.removeItem(`gs_2fa_verified_${cred.user.uid}`);
+        } catch {}
+      }
       const profile = await loadProfileForUser(cred.user);
       return { user: cred.user, profile };
     } catch (err) {
@@ -188,7 +193,12 @@ export function AuthProvider({ children }) {
           createdAt: new Date().toISOString(),
         });
         if (twoFactorEnabled && typeof window !== 'undefined') {
-          window.sessionStorage.setItem(`gs_2fa_verified_${cred.user.uid}`, '1');
+          try {
+            window.localStorage.setItem(
+              `gs_2fa_verified_${cred.user.uid}`,
+              cred.user.metadata?.lastSignInTime || 'verified'
+            );
+          } catch {}
         }
         setUserProfile(profile);
         return { user: cred.user, profile };
@@ -215,6 +225,11 @@ export function AuthProvider({ children }) {
           throw new Error('Unsupported sign-in provider.');
         }
         const cred = await signInWithPopup(auth, provider);
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.removeItem(`gs_2fa_verified_${cred.user.uid}`);
+          } catch {}
+        }
         const existing = await getUserProfile(cred.user.uid);
         const profile =
           existing ||
@@ -407,7 +422,7 @@ export function AuthProvider({ children }) {
       await deleteUser(auth.currentUser);
       if (typeof window !== 'undefined') {
         window.localStorage.removeItem(`gs_user_profile_${uid}`);
-        window.sessionStorage.removeItem(`gs_2fa_verified_${uid}`);
+        window.localStorage.removeItem(`gs_2fa_verified_${uid}`);
       }
       setCurrentUser(null);
       setUserProfile(null);
@@ -420,7 +435,9 @@ export function AuthProvider({ children }) {
     if (!auth) return;
     const uid = auth.currentUser?.uid;
     if (uid && typeof window !== 'undefined') {
-      window.sessionStorage.removeItem(`gs_2fa_verified_${uid}`);
+      try {
+        window.localStorage.removeItem(`gs_2fa_verified_${uid}`);
+      } catch {}
     }
     await signOut(auth);
     setCurrentUser(null);

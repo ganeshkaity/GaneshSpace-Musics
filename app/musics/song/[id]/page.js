@@ -27,6 +27,7 @@ import {
   User,
   ChevronRight,
   X,
+  ListStart,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import AuthGuard from '../../../components/auth/AuthGuard';
@@ -47,6 +48,7 @@ function SongDetailsContent() {
     currentTrack,
     isPlaying,
     playSong,
+    playSongNext,
     togglePlayPause,
     favoriteIds,
     toggleFavorite,
@@ -56,6 +58,7 @@ function SongDetailsContent() {
   } = useMusicPlayer();
 
   const [song, setSong] = useState(null);
+  const [queuedNext, setQueuedNext] = useState(false);
   const [relatedSongs, setRelatedSongs] = useState([]);
   const [relatedPlaylists, setRelatedPlaylists] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -366,6 +369,19 @@ function SongDetailsContent() {
                       type="button"
                       onClick={() => {
                         setHeaderMenuOpen(false);
+                        playSongNext(song);
+                        setQueuedNext(true);
+                        setTimeout(() => setQueuedNext(false), 1600);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-white/10 font-bold text-[#1ed760] text-left cursor-pointer"
+                    >
+                      <ListStart size={14} />
+                      <span>Play Next</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
                         openPlaylistPicker(song);
                       }}
                       className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-white/10 font-semibold text-white text-left cursor-pointer"
@@ -439,6 +455,23 @@ function SongDetailsContent() {
                       Preview
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSongNext(song);
+                      setQueuedNext(true);
+                      setTimeout(() => setQueuedNext(false), 1600);
+                    }}
+                    className={`absolute bottom-2.5 right-2.5 px-2.5 py-1.5 rounded-lg backdrop-blur-md border text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer shadow-lg ${
+                      queuedNext
+                        ? 'bg-[#1ed760] text-black border-[#1ed760]'
+                        : 'bg-black/65 hover:bg-black/85 text-white border-white/20 hover:border-[#1ed760]/60 hover:text-[#1ed760]'
+                    }`}
+                    title="Play Next in Queue"
+                  >
+                    {queuedNext ? <Check size={13} /> : <ListStart size={13} />}
+                    <span>{queuedNext ? 'Playing Next' : 'Play Next'}</span>
+                  </button>
                 </div>
               </div>
 

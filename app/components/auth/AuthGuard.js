@@ -11,12 +11,22 @@ export default function AuthGuard({ children, requireOnboarding = true }) {
   const { currentUser, userProfile, loading } = useAuth();
 
   const needsLogin = !loading && !currentUser;
+  const twoFactorSessionMatch = (() => {
+    if (!currentUser || typeof window === 'undefined') return false;
+    try {
+      const saved = window.localStorage.getItem(`gs_2fa_verified_${currentUser.uid}`);
+      if (!saved) return false;
+      const signInStamp = currentUser.metadata?.lastSignInTime || 'verified';
+      return saved === signInStamp || saved === 'verified';
+    } catch {
+      return false;
+    }
+  })();
   const needs2FA =
     !loading &&
     Boolean(currentUser) &&
     Boolean(userProfile?.twoFactorEnabled) &&
-    typeof window !== 'undefined' &&
-    !window.sessionStorage.getItem(`gs_2fa_verified_${currentUser.uid}`);
+    !twoFactorSessionMatch;
   const needsOnboarding =
     !loading &&
     Boolean(currentUser) &&
@@ -29,7 +39,7 @@ export default function AuthGuard({ children, requireOnboarding = true }) {
     if (loading) return;
     if (!currentUser) {
       const target = pathname && pathname !== '/login' && pathname !== '/signup' ? pathname : '/musics';
-      router.replace(`/login?redirect=${encodeURIComponent(target)}`);
+      router.replace(`/signup?redirect=${encodeURIComponent(target)}`);
       return;
     }
     if (needs2FA && pathname !== '/login') {
@@ -58,7 +68,7 @@ export default function AuthGuard({ children, requireOnboarding = true }) {
 
           <p className="text-xs text-neutral-400 font-normal">
             {needsLogin
-              ? 'Redirecting to sign in...'
+              ? 'Redirecting to sign up...'
               : needs2FA
                 ? 'Two-factor verification required...'
                 : needsOnboarding

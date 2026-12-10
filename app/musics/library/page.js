@@ -336,7 +336,7 @@ function MusicLibraryContent() {
                         <span className="w-5 h-5 rounded-full bg-[#1ed760] text-black font-black text-[10px] flex items-center justify-center">
                           {activePlaylist.isSmart ? 'S' : 'G'}
                         </span>
-                        <span>{activePlaylist.isSmart ? 'GaneshSpace Smart Mix' : 'Your Playlist'}</span>
+                        <span>{activePlaylist.isSmart ? 'GaneshSpace Smart Mix' : activePlaylist.collectionType === 'album' ? 'Saved Album' : 'Your Playlist'}</span>
                         {!activePlaylist.isSmart && (
                           <button
                             type="button"
@@ -616,6 +616,7 @@ function MusicLibraryContent() {
                           {pl.name}
                         </p>
                         <p className="text-xs text-neutral-400 mt-0.5">
+                          {pl.collectionType === 'album' ? 'Album • ' : ''}
                           {pl.tracks?.length || 0} songs • {pl.isPublic ? 'Public' : 'Private'}
                         </p>
                       </div>

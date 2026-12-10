@@ -11,8 +11,10 @@ import {
   EyeOff,
   Loader2,
   Smartphone,
+  Download,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { usePwaInstall } from '../context/PwaInstallContext';
 import BrandLogo from '../components/music/BrandLogo';
 
 const MONTHS = [
@@ -95,6 +97,7 @@ function SignupPageContent() {
     sendPhoneOtp,
     updateUserProfile,
   } = useAuth();
+  const { isInstalled, installReady, promptInstall } = usePwaInstall();
 
   // Steps: 'email' (Img 2) -> 'password' -> 'details' (Step 1 of 2, Img 3) -> 'terms' (Step 2 of 2, Img 4)
   // Plus 'phone' sub-mode when choosing Sign up with phone number
@@ -219,7 +222,12 @@ function SignupPageContent() {
         profileCompleted: true,
       });
       if (twoFactorEnabled && typeof window !== 'undefined') {
-        window.sessionStorage.setItem(`gs_2fa_verified_${currentUser.uid}`, '1');
+        try {
+          window.localStorage.setItem(
+            `gs_2fa_verified_${currentUser.uid}`,
+            currentUser.metadata?.lastSignInTime || 'verified'
+          );
+        } catch {}
       }
     } else {
       await signUpWithEmail({
@@ -1058,7 +1066,20 @@ function SignupPageContent() {
       </div>
 
       {/* Bottom Legal Footnote (Matches Image 4) */}
-      <footer className="mt-10 text-center text-[11px] text-neutral-400 max-w-xs mx-auto leading-relaxed">
+      {installReady && !isInstalled && (
+        <div className="mt-6">
+          <button
+            type="button"
+            onClick={promptInstall}
+            className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer"
+          >
+            <Download size={14} />
+            <span>Install App</span>
+          </button>
+        </div>
+      )}
+
+      <footer className="mt-6 text-center text-[11px] text-neutral-400 max-w-xs mx-auto leading-relaxed">
         By continuing, GaneshSpace Music&apos;s{' '}
         <Link href="/privacy-policy" className="underline hover:text-white">
           Privacy Policy

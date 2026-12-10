@@ -8,6 +8,7 @@ import {
   Disc3,
   Heart,
   ListPlus,
+  ListStart,
   MoreVertical,
   Pause,
   Play,
@@ -16,6 +17,7 @@ import {
 import { useAuth } from '../../../context/AuthContext';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import { generateAlgorithmicNextQueue } from '../../../lib/music/musicService';
+import HorizontalScrollWrapper from './HorizontalScrollWrapper';
 
 const INITIAL_VISIBLE_COUNT = 12; // 4 columns x 3 rows
 const LOAD_STEP_COUNT = 12; // +4 columns per scroll load
@@ -26,6 +28,7 @@ export default function ContinueListeningSection({ tracks = [] }) {
     currentTrack,
     isPlaying,
     playSong,
+    playSongNext,
     togglePlayPause,
     addToQueue,
     favoriteIds,
@@ -200,9 +203,10 @@ export default function ContinueListeningSection({ tracks = [] }) {
         </Link>
       </div>
 
-      <div
-        ref={scrollRef}
+      <HorizontalScrollWrapper
+        scrollRef={scrollRef}
         onScroll={handleHorizontalScroll}
+        hasMore={canRevealMore}
         className={`grid grid-flow-col ${rowsClass} auto-cols-[84vw] sm:auto-cols-[330px] md:auto-cols-[360px] gap-x-4 sm:gap-x-6 gap-y-2.5 overflow-x-auto no-scrollbar smooth-scroll-gpu pb-1`}
       >
         {items.map((song) => {
@@ -301,7 +305,7 @@ export default function ContinueListeningSection({ tracks = [] }) {
         {canRevealMore && (
           <div ref={sentinelRef} aria-hidden="true" className="w-3 shrink-0" />
         )}
-      </div>
+      </HorizontalScrollWrapper>
 
       {mounted &&
         menuState &&
@@ -311,6 +315,17 @@ export default function ContinueListeningSection({ tracks = [] }) {
             style={{ top: menuState.top, right: menuState.right }}
             className="fixed w-48 bg-[#222222] border border-white/15 rounded-lg shadow-2xl py-1 z-[220] text-xs font-semibold text-neutral-200"
           >
+            <button
+              type="button"
+              onClick={() => {
+                playSongNext(menuState.song);
+                setMenuState(null);
+              }}
+              className="w-full px-3 py-2 text-left hover:bg-white/10 flex items-center gap-2.5 cursor-pointer text-[#1ed760]"
+            >
+              <ListStart size={14} />
+              <span>Play next</span>
+            </button>
             <button
               type="button"
               onClick={() => {

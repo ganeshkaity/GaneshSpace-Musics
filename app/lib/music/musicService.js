@@ -11,7 +11,7 @@ import {
   resolvePreferredArtwork,
   tokenSimilarity,
 } from './matchers';
-import { rankAndDeduplicateQueueTracks } from './queueAlgorithm';
+import { getNormalizedTitleKey, rankAndDeduplicateQueueTracks } from './queueAlgorithm';
 import {
   checkJioSaavnAvailability,
   getSaavnAlbumById,
@@ -853,11 +853,14 @@ export async function getYouMayLikeFeed({
   page = 1,
   limit = 12,
   artworkSource = 'jiosaavn',
+  excludeIds = [],
+  excludeTitles = [],
 } = {}) {
   const safeLang = (language || 'hindi').toLowerCase().trim();
   const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
   const safePage = Math.max(1, Number(page || 1));
   const safeLimit = Math.min(24, Math.max(6, Number(limit || 12)));
+  const poolFetchLimit = Math.min(36, safeLimit * 2 + 6);
 
   let artistPool = Array.isArray(artists)
     ? artists.filter((a) => a && (a.id || a.name))
@@ -879,9 +882,9 @@ export async function getYouMayLikeFeed({
   }
 
   const userSig = uniqueUserArtists.map((a) => `${a.id}:${a.name}`).join('|').slice(0, 120);
-  const cacheKey = `music:you_may_like:v2:${safeLang}:${userSig}:p${safePage}:l${safeLimit}:${safeArt}`;
+  const cacheKey = `music:you_may_like:v3:${safeLang}:${userSig}:p${safePage}:l${poolFetchLimit}:${safeArt}`;
 
-  return withCache(cacheKey, 4 * 60 * 1000, async () => {
+  const poolResult = await withCache(cacheKey, 4 * 60 * 1000, async () => {
     // Prioritize user artists matching requested language, then pull top artists for that language
     const langMatchedUserArtists = uniqueUserArtists.filter(
       (a) => a.dominantLanguage && a.dominantLanguage === safeLang
@@ -953,55 +956,63 @@ export async function getYouMayLikeFeed({
       })
     );
 
-    // Interleave round-robin across artists for variety
+    // Interleave round-robin across artists for variety (collect wider pool so post-exclusion leaves full page)
     const interleaved = [];
     const seenSongIds = new Set();
+    const seenTitleKeys = new Set();
     const maxLen = Math.max(0, ...perArtistLists.map((list) => list.length));
     for (let row = 0; row < maxLen; row++) {
       for (const list of perArtistLists) {
         const s = list[row];
-        if (s?.id && !seenSongIds.has(s.id)) {
+        const tk = getNormalizedTitleKey(s);
+        if (s?.id && !seenSongIds.has(s.id) && (!tk || !seenTitleKeys.has(tk))) {
           seenSongIds.add(s.id);
+          if (tk) seenTitleKeys.add(tk);
           interleaved.push(s);
-          if (interleaved.length >= safeLimit) break;
+          if (interleaved.length >= poolFetchLimit) break;
         }
       }
-      if (interleaved.length >= safeLimit) break;
+      if (interleaved.length >= poolFetchLimit) break;
     }
 
     // Backfill with popular tracks in requested language if artist queries returned sparse matches
-    if (interleaved.length < Math.min(6, safeLimit)) {
+    if (interleaved.length < poolFetchLimit) {
       const langFallback = await searchSaavnSongs(`${safeLang} hits`, {
         page: safePage,
-        limit: safeLimit,
+        limit: poolFetchLimit,
       }).catch(() => ({ results: [] }));
       for (const s of langFallback.results || []) {
+        const tk = getNormalizedTitleKey(s);
         if (
           s?.id &&
           !seenSongIds.has(s.id) &&
+          (!tk || !seenTitleKeys.has(tk)) &&
           (!s.language || String(s.language).toLowerCase() === safeLang)
         ) {
           seenSongIds.add(s.id);
+          if (tk) seenTitleKeys.add(tk);
           interleaved.push(s);
-          if (interleaved.length >= safeLimit) break;
+          if (interleaved.length >= poolFetchLimit) break;
         }
       }
-      if (interleaved.length < 4) {
+      if (interleaved.length < 8) {
         const itunesBackfill = await searchItunesSongs(`${safeLang} top songs`, {
           limit: safeLimit,
         }).catch(() => []);
         for (const s of itunesBackfill || []) {
-          if (s?.id && !seenSongIds.has(s.id)) {
+          const tk = getNormalizedTitleKey(s);
+          if (s?.id && !seenSongIds.has(s.id) && (!tk || !seenTitleKeys.has(tk))) {
             seenSongIds.add(s.id);
+            if (tk) seenTitleKeys.add(tk);
             interleaved.push(s);
-            if (interleaved.length >= safeLimit) break;
+            if (interleaved.length >= poolFetchLimit) break;
           }
         }
       }
     }
 
     const enriched = await enrichSongsList(interleaved, safeArt, {
-      maxEnrich: Math.min(interleaved.length, safeLimit),
+      maxEnrich: Math.min(interleaved.length, poolFetchLimit),
     });
 
     return {
@@ -1010,6 +1021,32 @@ export async function getYouMayLikeFeed({
       hasMore: enriched.length > 0 && safePage < 25,
     };
   });
+
+  // Filter out the user's recently played 25 tracks & any same-named songs outside cache
+  const blockedIdSet = new Set((excludeIds || []).map((v) => String(v)).filter(Boolean));
+  const blockedTitleSet = new Set(
+    (excludeTitles || []).map((t) => getNormalizedTitleKey({ title: t })).filter(Boolean)
+  );
+  const filteredSongs = [];
+  const postSeenIds = new Set();
+  const postSeenTitles = new Set();
+  for (const s of poolResult?.songs || []) {
+    if (!s?.id) continue;
+    const idStr = String(s.id);
+    const tk = getNormalizedTitleKey(s);
+    if (blockedIdSet.has(idStr) || postSeenIds.has(idStr)) continue;
+    if (tk && (blockedTitleSet.has(tk) || postSeenTitles.has(tk))) continue;
+    postSeenIds.add(idStr);
+    if (tk) postSeenTitles.add(tk);
+    filteredSongs.push(s);
+    if (filteredSongs.length >= safeLimit) break;
+  }
+
+  return {
+    songs: filteredSongs,
+    page: poolResult?.page || safePage,
+    hasMore: Boolean(poolResult?.hasMore) && safePage < 25,
+  };
 }
 
 export async function getHomeSectionPage({
@@ -1086,63 +1123,137 @@ export async function getHomeSectionPage({
       };
     }
 
+    if (section === 'recommended_playlists') {
+      const queries = [
+        `${safeLang} top playlists`,
+        `${safeLang} romantic hits`,
+        `${safeLang} party hits`,
+        `${safeLang} latest hits`,
+        `${safeLang} chill vibes`,
+        `${safeLang} evergreen classics`,
+        'top bollywood playlists',
+      ];
+      const qIdx = (safePage - 1) % queries.length;
+      const saavnPage = Math.floor((safePage - 1) / queries.length) + 1;
+
+      const res = await searchSaavnPlaylists(queries[qIdx], {
+        page: saavnPage,
+        limit: safeLimit,
+      }).catch(() => ({ results: [] }));
+
+      let playlists = res.results || [];
+      if (playlists.length === 0) {
+        const altRes = await searchSaavnPlaylists(`${safeLang} hits`, {
+          page: safePage,
+          limit: safeLimit,
+        }).catch(() => ({ results: [] }));
+        playlists = altRes.results || [];
+      }
+
+      return {
+        items: playlists,
+        page: safePage,
+        hasMore: playlists.length > 0 && safePage < 20,
+      };
+    }
+
     if (section === 'popular_artists') {
-      // Combine language-specific artist names (page 2) + paginated artist search across queries
-      const langNames = LANGUAGE_ARTIST_QUERIES[safeLang] || [];
-      if (safePage === 2 && langNames.length > 0) {
+      // Build an extensive ordered catalog of well-known artists so endless scroll
+      // consistently serves real recommended/famous artists without random noise.
+      const extraFamous = [
+        'Lata Mangeshkar',
+        'Kishore Kumar',
+        'Mohammed Rafi',
+        'Asha Bhosle',
+        'Kumar Sanu',
+        'Mohit Chauhan',
+        'Ankit Tiwari',
+        'Amit Trivedi',
+        'Salim-Sulaiman',
+        'Shankar-Ehsaan-Loy',
+        'Rahat Fateh Ali Khan',
+        'Shaan',
+        'Kailash Kher',
+        'Sukhwinder Singh',
+        'Sachin-Jigar',
+        'Mithoon',
+        'Papon',
+        'Anuv Jain',
+        'Prateek Kuhad',
+        'Ritviz',
+        'Jasleen Royal',
+        'Palak Muchhal',
+        'Monali Thakur',
+        'K.J. Yesudas',
+        'Manna Dey',
+        'Lucky Ali',
+        'Aditya Rikhari',
+        'Zaeden',
+        'King',
+        'Divine',
+      ];
+
+      const initialTopSet = new Set(
+        POPULAR_INDIAN_ARTISTS_QUERIES.slice(0, 20).map((n) => n.toLowerCase())
+      );
+      const seenNames = new Set();
+      const curatedNames = [];
+      const addArtistName = (name) => {
+        const clean = String(name || '').trim();
+        const lower = clean.toLowerCase();
+        if (!clean || initialTopSet.has(lower) || seenNames.has(lower)) return;
+        seenNames.add(lower);
+        curatedNames.push(clean);
+      };
+
+      (LANGUAGE_ARTIST_QUERIES[safeLang] || []).forEach(addArtistName);
+      POPULAR_INDIAN_ARTISTS_QUERIES.slice(20).forEach(addArtistName);
+      extraFamous.forEach(addArtistName);
+      ['hindi', 'punjabi', 'bengali', 'english', 'tamil', 'telugu', 'marathi', 'malayalam', 'kannada', 'gujarati', 'odia'].forEach((langKey) => {
+        (LANGUAGE_ARTIST_QUERIES[langKey] || []).forEach(addArtistName);
+      });
+      Object.values(LANGUAGE_ARTIST_QUERIES).forEach((list) => {
+        if (Array.isArray(list)) list.forEach(addArtistName);
+      });
+
+      const pageSize = Math.min(16, Math.max(10, safeLimit));
+      const start = Math.max(0, (safePage - 2) * pageSize);
+      const sliceNames = curatedNames.slice(start, start + pageSize);
+
+      if (sliceNames.length > 0) {
         const resolved = await Promise.all(
-          langNames.slice(0, 16).map(async (name) => {
+          sliceNames.map(async (name) => {
             try {
-              const res = await searchSaavnArtists(name, { page: 1, limit: 1 });
-              return res.results[0] || null;
+              const res = await searchSaavnArtists(name, { page: 1, limit: 2 });
+              const exact = res.results.find(
+                (a) => a.name.toLowerCase() === name.toLowerCase()
+              );
+              if (exact) return exact;
+              if (res.results[0]) return res.results[0];
+              const itunesRes = await searchItunesArtists(name, { limit: 1 }).catch(() => []);
+              return itunesRes[0] || null;
             } catch {
               return null;
             }
           })
         );
+
         const dedup = [];
-        const seen = new Set();
+        const seenIds = new Set();
         for (const a of resolved) {
-          if (a?.id && !seen.has(a.id)) {
-            seen.add(a.id);
+          if (a?.id && !seenIds.has(String(a.id))) {
+            seenIds.add(String(a.id));
             dedup.push(a);
           }
         }
-        if (dedup.length > 0) {
-          return {
-            items: dedup,
-            page: safePage,
-            hasMore: true,
-          };
-        }
+        return {
+          items: dedup,
+          page: safePage,
+          hasMore: start + pageSize < curatedNames.length,
+        };
       }
 
-      const queries = [
-        `${safeLang} singers`,
-        'indian singers',
-        `${safeLang} playback singers`,
-        'bollywood singers',
-        'top music artists',
-      ];
-      const offset = langNames.length > 0 ? Math.max(0, safePage - 3) : Math.max(0, safePage - 2);
-      const qIdx = offset % queries.length;
-      const saavnPage = Math.floor(offset / queries.length) + 1;
-
-      const res = await searchSaavnArtists(queries[qIdx], {
-        page: saavnPage,
-        limit: safeLimit,
-      }).catch(() => ({ results: [] }));
-
-      let artists = res.results || [];
-      if (artists.length === 0 && safePage <= 3) {
-        artists = await searchItunesArtists(queries[qIdx], { limit: safeLimit }).catch(() => []);
-      }
-
-      return {
-        items: artists,
-        page: safePage,
-        hasMore: artists.length > 0 && safePage < 15,
-      };
+      return { items: [], page: safePage, hasMore: false };
     }
 
     return { items: [], page: safePage, hasMore: false };

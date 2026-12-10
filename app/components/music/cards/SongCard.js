@@ -1,8 +1,8 @@
 "use client";
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
-import { Play, Pause, Heart, Plus, Disc3 } from 'lucide-react';
+import { Play, Pause, Heart, Plus, Disc3, ListStart, Check } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import { formatCompactCount, formatDurationCompact } from '../../../lib/music/matchers';
 
@@ -11,11 +11,13 @@ export default function SongCard({ song, queueContext = null, rank = null }) {
     currentTrack,
     isPlaying,
     playSong,
+    playSongNext,
     togglePlayPause,
     favoriteIds,
     toggleFavorite,
     openPlaylistPicker,
   } = useMusicPlayer();
+  const [queuedNext, setQueuedNext] = useState(false);
 
   if (!song) return null;
 
@@ -113,6 +115,23 @@ export default function SongCard({ song, queueContext = null, rank = null }) {
             {song.durationSec ? formatDurationCompact(song.durationSec) : (song.language || '').toUpperCase()}
           </span>
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                playSongNext(song);
+                setQueuedNext(true);
+                setTimeout(() => setQueuedNext(false), 1400);
+              }}
+              className={`p-1 rounded transition cursor-pointer ${
+                queuedNext ? 'text-[#1ed760]' : 'text-neutral-400 hover:text-[#1ed760]'
+              }`}
+              title={queuedNext ? 'Playing Next' : 'Play Next'}
+              aria-label={`Play ${song.title} next`}
+            >
+              {queuedNext ? <Check size={13} /> : <ListStart size={13} />}
+            </button>
             <button
               type="button"
               onClick={(e) => {

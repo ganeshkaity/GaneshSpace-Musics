@@ -11,8 +11,10 @@ import {
   Smartphone,
   AlertCircle,
   CheckCircle2,
+  Download,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { usePwaInstall } from '../context/PwaInstallContext';
 import BrandLogo from '../components/music/BrandLogo';
 
 function GoogleIcon() {
@@ -76,6 +78,7 @@ function LoginPageContent() {
     sendPasswordReset,
     logout,
   } = useAuth();
+  const { isInstalled, installReady, promptInstall } = usePwaInstall();
 
   const [mode, setMode] = useState('email'); // 'email' | 'password' | 'phone' | 'forgot' | '2fa'
   const [email, setEmail] = useState('');
@@ -113,9 +116,14 @@ function LoginPageContent() {
 
   useEffect(() => {
     if (authLoading || !currentUser || userProfile === null) return;
-    const verified2FA =
-      typeof window !== 'undefined' &&
-      Boolean(window.sessionStorage.getItem(`gs_2fa_verified_${currentUser.uid}`));
+    let verified2FA = false;
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = window.localStorage.getItem(`gs_2fa_verified_${currentUser.uid}`);
+        const signInStamp = currentUser.metadata?.lastSignInTime || 'verified';
+        verified2FA = Boolean(saved && (saved === signInStamp || saved === 'verified'));
+      } catch {}
+    }
 
     if (userProfile.twoFactorEnabled && !verified2FA) {
       const targetEmail = (userProfile.email || currentUser.email || email || '').trim();
@@ -234,7 +242,12 @@ function LoginPageContent() {
         throw new Error(data?.error || 'Invalid or expired 8-digit code.');
       }
       if (currentUser?.uid && typeof window !== 'undefined') {
-        window.sessionStorage.setItem(`gs_2fa_verified_${currentUser.uid}`, '1');
+        try {
+          window.localStorage.setItem(
+            `gs_2fa_verified_${currentUser.uid}`,
+            currentUser.metadata?.lastSignInTime || 'verified'
+          );
+        } catch {}
       }
       if (!userProfile?.onboardingCompleted) {
         router.replace('/preferences');
@@ -691,6 +704,19 @@ function LoginPageContent() {
             Sign up
           </Link>
         </div>
+
+        {installReady && !isInstalled && (
+          <div className="mt-6">
+            <button
+              type="button"
+              onClick={promptInstall}
+              className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer"
+            >
+              <Download size={14} />
+              <span>Install App</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <footer className="mt-10 text-center text-[11px] text-neutral-500">

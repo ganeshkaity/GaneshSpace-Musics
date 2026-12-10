@@ -27,21 +27,21 @@
     },
     {
       "src": "/screenshots/mobile-2.png",
-      "sizes": "810x1440",
+      "sizes": "810x1441",
       "type": "image/png",
       "form_factor": "narrow",
       "label": "Mood Discovery, Playlists & Artist Feeds"
     },
     {
       "src": "/screenshots/mobile-3.png",
-      "sizes": "810x1440",
+      "sizes": "810x1441",
       "type": "image/png",
       "form_factor": "narrow",
       "label": "Full-Screen Player & Synced Lyrics"
     },
     {
       "src": "/screenshots/mobile-4.png",
-      "sizes": "810x1440",
+      "sizes": "810x1441",
       "type": "image/png",
       "form_factor": "narrow",
       "label": "Search, Library & Profile Controls"

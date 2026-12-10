@@ -295,7 +295,12 @@ export default function AccountSettingsPage() {
       }
       await updateUserProfile({ twoFactorEnabled: targetState });
       if (targetState && currentUser?.uid && typeof window !== 'undefined') {
-        window.sessionStorage.setItem(`gs_2fa_verified_${currentUser.uid}`, '1');
+        try {
+          window.localStorage.setItem(
+            `gs_2fa_verified_${currentUser.uid}`,
+            currentUser.metadata?.lastSignInTime || 'verified'
+          );
+        } catch {}
       }
       setTwoFactorStep('idle');
       setTwoFactorOtp('');

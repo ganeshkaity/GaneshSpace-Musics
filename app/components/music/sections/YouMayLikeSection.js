@@ -5,7 +5,9 @@ import Link from 'next/link';
 import { Sparkles } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
+import { getNormalizedTitleKey } from '../../../lib/music/queueAlgorithm';
 import SongCard from '../cards/SongCard';
+import HorizontalScrollWrapper from './HorizontalScrollWrapper';
 
 const YML_TTL_MS = 15 * 60 * 1000;
 const YML_MEMORY_CACHE = new Map();
@@ -89,7 +91,7 @@ function SongSkeletonCard() {
 
 export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
   const { currentUser, userProfile } = useAuth();
-  const { followedArtists, settings } = useMusicPlayer();
+  const { followedArtists, settings, recentlyPlayed } = useMusicPlayer();
 
   const uid = currentUser?.uid || '';
   const artworkSource = settings?.artworkSource || 'jiosaavn';
@@ -145,6 +147,15 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
     latestSigRef.current = sigKey;
   }, [sigKey]);
 
+  const recentBlocked = useMemo(() => {
+    const recent25 = (Array.isArray(recentlyPlayed) ? recentlyPlayed : []).slice(0, 25);
+    const idSet = new Set(recent25.map((s) => String(s?.id || '')).filter(Boolean));
+    const titleSet = new Set(recent25.map((s) => getNormalizedTitleKey(s)).filter(Boolean));
+    const excludeIds = Array.from(idSet);
+    const excludeTitles = recent25.map((s) => s?.title).filter(Boolean);
+    return { idSet, titleSet, excludeIds, excludeTitles };
+  }, [recentlyPlayed]);
+
   const fetchPage = useCallback(
     async (targetPage, existingSongs = []) => {
       if (!uid || fetchingPageRef.current) return;
@@ -164,14 +175,36 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
             page: targetPage,
             limit: 12,
             artworkSource,
+            excludeIds: [
+              ...recentBlocked.excludeIds,
+              ...existingSongs.map((s) => s?.id).filter(Boolean),
+            ].slice(0, 80),
+            excludeTitles: [
+              ...recentBlocked.excludeTitles,
+              ...existingSongs.map((s) => s?.title).filter(Boolean),
+            ].slice(0, 80),
           }),
         });
         const data = await res.json();
         if (latestSigRef.current !== requestSig) return;
 
         if (data?.success && Array.isArray(data.songs)) {
-          const seen = new Set(existingSongs.map((s) => s.id));
-          const fresh = data.songs.filter((s) => s?.id && !seen.has(s.id));
+          const seen = new Set([
+            ...existingSongs.map((s) => String(s?.id || '')),
+            ...recentBlocked.idSet,
+          ]);
+          const seenTitles = new Set([
+            ...existingSongs.map((s) => getNormalizedTitleKey(s)).filter(Boolean),
+            ...recentBlocked.titleSet,
+          ]);
+          const fresh = data.songs.filter((s) => {
+            if (!s?.id || seen.has(String(s.id))) return false;
+            const tk = getNormalizedTitleKey(s);
+            if (tk && seenTitles.has(tk)) return false;
+            seen.add(String(s.id));
+            if (tk) seenTitles.add(tk);
+            return true;
+          });
           const merged = [...existingSongs, ...fresh];
           const nextHasMore = Boolean(data.hasMore) && (fresh.length > 0 || targetPage < 3);
 
@@ -196,7 +229,7 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
         setLoadingMore(false);
       }
     },
-    [uid, sigKey, combinedArtists, selectedLang, artworkSource]
+    [uid, sigKey, combinedArtists, selectedLang, artworkSource, recentBlocked]
   );
 
   // Synchronously restore from cache (and scrollLeft) before paint whenever uid/sigKey settles
@@ -205,15 +238,25 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
     fetchingPageRef.current = false;
     const cached = readYmlSessionCache(uid, sigKey);
     if (cached && cached.songs.length > 0) {
-      setSongs(cached.songs);
-      setPage(cached.page || 1);
-      setHasMore(Boolean(cached.hasMore));
-      setLoadingInitial(false);
-      setLoadingMore(false);
-      if (scrollContainerRef.current && typeof cached.scrollLeft === 'number' && cached.scrollLeft > 0) {
-        scrollContainerRef.current.scrollLeft = cached.scrollLeft;
+      const seenCachedTitles = new Set(recentBlocked.titleSet);
+      const filteredCached = cached.songs.filter((s) => {
+        if (!s?.id || recentBlocked.idSet.has(String(s.id))) return false;
+        const tk = getNormalizedTitleKey(s);
+        if (tk && seenCachedTitles.has(tk)) return false;
+        if (tk) seenCachedTitles.add(tk);
+        return true;
+      });
+      if (filteredCached.length > 0) {
+        setSongs(filteredCached);
+        setPage(cached.page || 1);
+        setHasMore(Boolean(cached.hasMore));
+        setLoadingInitial(false);
+        setLoadingMore(false);
+        if (scrollContainerRef.current && typeof cached.scrollLeft === 'number' && cached.scrollLeft > 0) {
+          scrollContainerRef.current.scrollLeft = cached.scrollLeft;
+        }
+        return;
       }
-      return;
     }
     setSongs([]);
     setPage(0);
@@ -285,7 +328,22 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
     return `Inspired by ${names.join(', ')}${extra}`;
   }, [combinedArtists]);
 
-  if (!loadingInitial && songs.length === 0) {
+  const visibleSongs = useMemo(() => {
+    const out = [];
+    const seenIds = new Set(recentBlocked.idSet);
+    const seenTitles = new Set(recentBlocked.titleSet);
+    for (const s of songs) {
+      if (!s?.id || seenIds.has(String(s.id))) continue;
+      const tk = getNormalizedTitleKey(s);
+      if (tk && seenTitles.has(tk)) continue;
+      seenIds.add(String(s.id));
+      if (tk) seenTitles.add(tk);
+      out.push(s);
+    }
+    return out;
+  }, [songs, recentBlocked]);
+
+  if (!loadingInitial && visibleSongs.length === 0) {
     return null;
   }
 
@@ -308,20 +366,21 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
         </Link>
       </div>
 
-      <div
-        ref={scrollContainerRef}
+      <HorizontalScrollWrapper
+        scrollRef={scrollContainerRef}
         onScroll={handleScroll}
+        hasMore={hasMore}
         className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar smooth-scroll-gpu pb-2 -mx-1 px-1"
       >
         {loadingInitial ? (
           Array.from({ length: 7 }).map((_, idx) => <SongSkeletonCard key={`yml-init-${idx}`} />)
         ) : (
           <>
-            {songs.map((song, idx) => (
+            {visibleSongs.map((song, idx) => (
               <SongCard
                 key={`yml-${song.id}-${idx}`}
                 song={song}
-                queueContext={songs}
+                queueContext={visibleSongs}
               />
             ))}
 
@@ -339,7 +398,7 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
             )}
           </>
         )}
-      </div>
+      </HorizontalScrollWrapper>
     </section>
   );
 }

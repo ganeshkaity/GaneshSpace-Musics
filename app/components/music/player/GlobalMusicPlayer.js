@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -41,7 +41,7 @@ import {
 } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import { useAuth } from '../../../context/AuthContext';
-import { formatDurationCompact } from '../../../lib/music/matchers';
+import { formatCompactCount, formatDurationCompact } from '../../../lib/music/matchers';
 import { useDominantColor } from '../../../hooks/music/useDominantColor';
 import PlaylistModal from './PlaylistModal';
 import MusicSettingsModal from './MusicSettingsModal';
@@ -75,6 +75,7 @@ export default function GlobalMusicPlayer() {
     sleepTimerRemainingSec,
     setSleepTimer,
     playSong,
+    reorderQueue,
     removeFromQueue,
     clearQueue,
     playNext,
@@ -120,6 +121,162 @@ export default function GlobalMusicPlayer() {
   const [gestureOffset, setGestureOffset] = useState({ x: 0, y: 0 });
   const [isGestureDragging, setIsGestureDragging] = useState(false);
   const gestureRef = useRef({ active: false, startX: 0, startY: 0, startTime: 0, mode: null });
+
+  // Track metadata cache for expanded player Credits & Metadata section
+  const [trackDetailMeta, setTrackDetailMeta] = useState(null);
+  const trackDetailCacheRef = useRef(new Map());
+
+  // Queue Drag-to-Reorder state (supports mouse & mobile touch via Pointer Events with live tracking)
+  const queueScrollRef = useRef(null);
+  const queueRowRefs = useRef([]);
+  const queueDragStateRef = useRef({
+    active: false,
+    currentIdx: null,
+    dragKey: null,
+    grabOffset: 0,
+    clientY: 0,
+  });
+  const [draggingQueueKey, setDraggingQueueKey] = useState(null);
+  const [dragTranslateY, setDragTranslateY] = useState(0);
+  const [dragPointerTick, setDragPointerTick] = useState(0);
+
+  // Bottom dock timeline drag / wheel scrub state
+  const dockTimelineRef = useRef(null);
+  const dockTimelineDragRef = useRef({ active: false, pointerId: null });
+  const dockJustSeekedAtRef = useRef(0);
+  const [isDockTimelineScrubbing, setIsDockTimelineScrubbing] = useState(false);
+  const dockPlaybackSnapshotRef = useRef({ currentTime: 0, duration: 0, seekTo: null });
+  dockPlaybackSnapshotRef.current = { currentTime, duration, seekTo };
+
+  useEffect(() => {
+    const tid = currentTrack?.id;
+    if (!tid || !isExpanded) {
+      return undefined;
+    }
+    if (trackDetailCacheRef.current.has(tid)) {
+      setTrackDetailMeta(trackDetailCacheRef.current.get(tid));
+      return undefined;
+    }
+    setTrackDetailMeta(currentTrack);
+    let active = true;
+    fetch(`/api/music/song/${encodeURIComponent(tid)}?artworkSource=${settings.artworkSource || 'jiosaavn'}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d?.song) return;
+        trackDetailCacheRef.current.set(tid, d.song);
+        setTrackDetailMeta(d.song);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [currentTrack, isExpanded, settings.artworkSource]);
+
+  const syncDragTranslate = () => {
+    const state = queueDragStateRef.current;
+    const scroller = queueScrollRef.current;
+    if (!state.active || !scroller || state.currentIdx === null) return;
+    const rowEl = queueRowRefs.current[state.currentIdx];
+    if (!rowEl) return;
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    const naturalTop = scrollerTop + rowEl.offsetTop - scroller.scrollTop;
+    const desiredTop = state.clientY - state.grabOffset;
+    setDragTranslateY(desiredTop - naturalTop);
+  };
+
+  useLayoutEffect(() => {
+    if (draggingQueueKey) {
+      syncDragTranslate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draggingQueueKey, queue, dragPointerTick]);
+
+  const startQueueRowDrag = (e, fromIndex, rowKey) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const scroller = queueScrollRef.current;
+    const rowEl = queueRowRefs.current[fromIndex];
+    const scrollerTop = scroller ? scroller.getBoundingClientRect().top : 0;
+    const naturalTop =
+      scroller && rowEl
+        ? scrollerTop + rowEl.offsetTop - scroller.scrollTop
+        : rowEl?.getBoundingClientRect().top || e.clientY;
+
+    queueDragStateRef.current = {
+      active: true,
+      currentIdx: fromIndex,
+      dragKey: rowKey,
+      grabOffset: e.clientY - naturalTop,
+      clientY: e.clientY,
+    };
+    setDraggingQueueKey(rowKey);
+    setDragTranslateY(0);
+    setDragPointerTick((t) => t + 1);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const moveQueueRowDrag = (e) => {
+    const state = queueDragStateRef.current;
+    if (!state.active) return;
+    e.preventDefault();
+    const clientY = e.clientY;
+    state.clientY = clientY;
+    const scroller = queueScrollRef.current;
+    if (scroller) {
+      const box = scroller.getBoundingClientRect();
+      if (clientY < box.top + 42) scroller.scrollTop -= 10;
+      else if (clientY > box.bottom - 42) scroller.scrollTop += 10;
+
+      const curIdx = state.currentIdx;
+      let targetIdx = curIdx;
+      // Check upward crossings
+      for (let i = curIdx - 1; i >= 0; i -= 1) {
+        const el = queueRowRefs.current[i];
+        if (!el) continue;
+        const centerY = box.top + el.offsetTop - scroller.scrollTop + el.offsetHeight / 2;
+        if (clientY < centerY) {
+          targetIdx = i;
+        } else {
+          break;
+        }
+      }
+      // Check downward crossings
+      if (targetIdx === curIdx) {
+        for (let i = curIdx + 1; i < queue.length; i += 1) {
+          const el = queueRowRefs.current[i];
+          if (!el) continue;
+          const centerY = box.top + el.offsetTop - scroller.scrollTop + el.offsetHeight / 2;
+          if (clientY > centerY) {
+            targetIdx = i;
+          } else {
+            break;
+          }
+        }
+      }
+
+      if (targetIdx !== curIdx) {
+        state.currentIdx = targetIdx;
+        reorderQueue(curIdx, targetIdx);
+      }
+    }
+    setDragPointerTick((t) => t + 1);
+  };
+
+  const endQueueRowDrag = () => {
+    const state = queueDragStateRef.current;
+    if (!state.active) return;
+    queueDragStateRef.current = {
+      active: false,
+      currentIdx: null,
+      dragKey: null,
+      grabOffset: 0,
+      clientY: 0,
+    };
+    setDraggingQueueKey(null);
+    setDragTranslateY(0);
+  };
 
   // Floating mini-player drag coordinates
   const [floatingPos, setFloatingPos] = useState({ x: 16, y: 120 });
@@ -304,6 +461,31 @@ export default function GlobalMusicPlayer() {
     }
     return [];
   }, [parsedLines, activeLyricIndex, lyricsData]);
+
+  // Keyboard shortcuts inside Expanded Player / Fullscreen Lyrics (Space = Play/Pause, Left/Right Arrow = Previous/Next)
+  useEffect(() => {
+    if (!currentTrack || (!isExpanded && !isLyricsFullscreen)) return undefined;
+    const onKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      const tag = (target?.tagName || '').toLowerCase();
+      if (['input', 'textarea', 'select'].includes(tag) || target?.isContentEditable) {
+        return;
+      }
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        togglePlayPause();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        playNext();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        playPrevious();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentTrack, isExpanded, isLyricsFullscreen, togglePlayPause, playNext, playPrevious]);
 
   // Non-passive touch gestures on mobile expanded player: stops browser pull-to-refresh & smoothly drags down to minimize
   useEffect(() => {
@@ -595,6 +777,40 @@ export default function GlobalMusicPlayer() {
     pathname.startsWith('/signup') ||
     pathname.startsWith('/preferences');
 
+  const seekDockTimelineAtClientX = (el, clientX) => {
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    seekTo(ratio * (duration || 1));
+  };
+
+  useEffect(() => {
+    const el = dockTimelineRef.current;
+    if (!el) return undefined;
+
+    const handleWheel = (e) => {
+      const snap = dockPlaybackSnapshotRef.current;
+      if (!snap.seekTo || !snap.duration) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : -e.deltaY;
+      if (!rawDelta) return;
+
+      const unitPx = e.deltaMode === 1 ? rawDelta * 32 : e.deltaMode === 2 ? rawDelta * 120 : rawDelta;
+      const baseStepSec = Math.max(2.5, Math.min(8, snap.duration * 0.02));
+      const deltaSec = (unitPx / 100) * baseStepSec;
+      const nextTime = Math.min(snap.duration, Math.max(0, snap.currentTime + deltaSec));
+      snap.seekTo(nextTime);
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleWheel);
+    };
+  }, [currentTrack?.id, isExpanded, isAuthOrOnboardingRoute, settings.miniPlayerMode]);
+
   if (!currentUser || isAuthOrOnboardingRoute) {
     return null;
   }
@@ -754,7 +970,7 @@ export default function GlobalMusicPlayer() {
           onPointerMove={onGestureMove}
           onPointerUp={onGestureEnd}
           onPointerCancel={onGestureEnd}
-          className="fixed inset-0 z-[110] text-white flex flex-col overflow-y-auto no-scrollbar transition-colors duration-700 select-none md:select-auto"
+          className="fixed inset-0 z-[110] text-white flex flex-col overflow-x-hidden overflow-y-auto no-scrollbar transition-colors duration-700 select-none md:select-auto"
           style={{
             background: `linear-gradient(180deg, ${palette.topColor} 0%, ${palette.midColor} 58%, ${palette.bottomColor} 100%)`,
             overflowAnchor: 'none',
@@ -945,8 +1161,8 @@ export default function GlobalMusicPlayer() {
               </div>
             </header>
 
-            {/* MAIN CONTENT: First Screen Mobile + 2-Column Split on Desktop */}
-            <div className="min-h-[calc(100dvh-132px)] md:min-h-0 shrink-0 md:shrink md:flex-1 flex flex-col justify-between md:grid md:grid-cols-12 md:gap-10 md:items-center py-2 md:py-6">
+            {/* MAIN CONTENT: First Screen Mobile & Desktop + Scrollable Details Below */}
+            <div className="min-h-[calc(100dvh-132px)] md:min-h-[calc(100dvh-120px)] shrink-0 flex flex-col justify-between md:grid md:grid-cols-12 md:gap-10 md:items-center py-2 md:py-6">
               {/* LEFT SIDE (Mobile Top / Desktop Left Column): Cover Art + Desktop 1-Line Lyric */}
               <div className="md:col-span-5 flex flex-col items-center justify-center gap-4 my-auto md:my-0">
                 {youtubeMode ? (
@@ -1347,6 +1563,153 @@ export default function GlobalMusicPlayer() {
                 )}
               </div>
             </section>
+
+            {/* CREDITS, METADATA & SONG DETAILS (Below Lyrics Preview) */}
+            {(() => {
+              const metaSong = trackDetailMeta?.id === currentTrack.id ? trackDetailMeta : currentTrack;
+              const playCountNum = Number(metaSong?.playCount || 0);
+              const totalDur = Number(metaSong?.durationSec || duration || 0);
+              const metaLang = metaSong?.language || currentTrack?.language || '';
+              const metaYear = metaSong?.releaseDate || metaSong?.year || '';
+              const metaAlbum = metaSong?.albumName || currentTrack?.albumName || '';
+              const metaAlbumId = metaSong?.albumId || currentTrack?.albumId || '';
+              const metaLabel = metaSong?.label || metaSong?.copyright || '';
+              return (
+                <section className="mt-4 mb-6 rounded-2xl border border-white/15 bg-white/[0.10] backdrop-blur-md p-3.5 sm:p-5 space-y-4 shadow-xl shrink-0 w-full max-w-full min-w-0 overflow-hidden">
+                  <div className="flex items-start sm:items-center justify-between gap-2.5 border-b border-white/10 pb-3 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      <h4 className="text-sm sm:text-[15px] font-extrabold text-white tracking-tight truncate">
+                        Credits &amp; Song Details
+                      </h4>
+                      <p className="text-[11px] text-white/65 truncate w-full">
+                        {currentTrack.title}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateFromPlayer(`/musics/song/${encodeURIComponent(currentTrack.id)}`)}
+                      className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#1ed760] hover:underline cursor-pointer shrink-0 whitespace-nowrap pt-0.5 sm:pt-0"
+                    >
+                      <span>Open Details</span>
+                      <ChevronRight size={13} />
+                    </button>
+                  </div>
+
+                  {/* Credits: Performing Artists */}
+                  {playerArtistsList.length > 0 && (
+                    <div className="space-y-2 min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-white/60">
+                        Credits
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 sm:gap-2 min-w-0">
+                        {playerArtistsList.map((art, aIdx) => (
+                          <button
+                            key={`credit-art-${art.id || art.name}-${aIdx}`}
+                            type="button"
+                            onClick={() =>
+                              navigateFromPlayer(
+                                `/musics/artist/${encodeURIComponent(art.id || art.name)}`
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 rounded-lg bg-black/25 hover:bg-black/45 border border-white/10 text-[11px] sm:text-xs font-semibold text-white hover:text-[#1ed760] transition cursor-pointer max-w-full min-w-0"
+                          >
+                            <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full overflow-hidden bg-white/10 flex items-center justify-center shrink-0">
+                              {art.image ? (
+                                <img src={art.image} alt={art.name} className="w-full h-full object-cover" />
+                              ) : (
+                                <User size={11} className="text-white/70" />
+                              )}
+                            </span>
+                            <span className="truncate">{art.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Metadata Grid */}
+                  <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 sm:gap-x-4 gap-y-3 pt-1 text-xs min-w-0">
+                    {metaAlbum && (
+                      <div className="space-y-0.5 min-w-0">
+                        <dt className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                          Album
+                        </dt>
+                        <dd className="font-semibold text-white truncate">
+                          {metaAlbumId ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigateFromPlayer(`/musics/album/${encodeURIComponent(metaAlbumId)}`)
+                              }
+                              className="hover:text-[#1ed760] hover:underline truncate text-left w-full block cursor-pointer"
+                            >
+                              {metaAlbum}
+                            </button>
+                          ) : (
+                            metaAlbum
+                          )}
+                        </dd>
+                      </div>
+                    )}
+
+                    {playCountNum > 0 && (
+                      <div className="space-y-0.5 min-w-0">
+                        <dt className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                          Total Plays
+                        </dt>
+                        <dd className="font-bold text-[#1ed760] truncate">
+                          {formatCompactCount(playCountNum)} plays
+                        </dd>
+                      </div>
+                    )}
+
+                    {totalDur > 0 && (
+                      <div className="space-y-0.5 min-w-0">
+                        <dt className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                          Duration
+                        </dt>
+                        <dd className="font-semibold text-white truncate">
+                          {formatDurationCompact(totalDur)}
+                        </dd>
+                      </div>
+                    )}
+
+                    {metaLang && (
+                      <div className="space-y-0.5 min-w-0">
+                        <dt className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                          Language
+                        </dt>
+                        <dd className="font-semibold text-white capitalize truncate">{metaLang}</dd>
+                      </div>
+                    )}
+
+                    {metaYear && (
+                      <div className="space-y-0.5 min-w-0">
+                        <dt className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                          Released
+                        </dt>
+                        <dd className="font-semibold text-white truncate">{metaYear}</dd>
+                      </div>
+                    )}
+
+                    <div className="space-y-0.5 min-w-0">
+                      <dt className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                        Stream Source
+                      </dt>
+                      <dd className="font-semibold text-white truncate">
+                        {effectiveSource?.sourceLabel || 'Audio Stream'}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {metaLabel && (
+                    <p className="text-[11px] text-white/60 pt-2 border-t border-white/10 break-words">
+                      {metaLabel}
+                    </p>
+                  )}
+                </section>
+              );
+            })()}
           </div>
 
           {/* QUEUE SHEET OVERLAY */}
@@ -1354,16 +1717,22 @@ export default function GlobalMusicPlayer() {
             <div
               className="fixed inset-0 z-[125] bg-black/75 backdrop-blur-md flex flex-col justify-end sm:justify-center sm:p-6"
               onClick={() => setShowQueueSheet(false)}
+              data-no-gesture="true"
             >
               <div
                 className="w-full max-w-xl mx-auto bg-[#141720] rounded-t-3xl sm:rounded-3xl border border-white/15 p-5 max-h-[80vh] flex flex-col shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between pb-3 border-b border-white/10">
-                  <h4 className="text-sm font-extrabold flex items-center gap-2">
-                    <ListMusic size={16} className="text-[#1ed760]" />
-                    Up Next Queue ({queue.length})
-                  </h4>
+                  <div>
+                    <h4 className="text-sm font-extrabold flex items-center gap-2">
+                      <ListMusic size={16} className="text-[#1ed760]" />
+                      Up Next Queue ({queue.length})
+                    </h4>
+                    <p className="text-[10px] text-neutral-400 mt-0.5">
+                      Drag to reorder
+                    </p>
+                  </div>
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
@@ -1384,68 +1753,103 @@ export default function GlobalMusicPlayer() {
                     </button>
                   </div>
                 </div>
-                <div className="flex-1 overflow-y-auto no-scrollbar divide-y divide-white/5 mt-2">
-                  {queue.map((track, idx) => {
-                    const active = idx === queueIndex;
-                    const showPreQueueLabel = queueIndex > 0 && idx === 0;
-                    const showNowPlayingLabel = queueIndex > 0 && idx === queueIndex;
-                    const showUpNextLabel = idx === queueIndex + 1;
-                    return (
-                      <React.Fragment key={`${track.id}-${idx}`}>
-                        {showPreQueueLabel && (
-                          <div className="pt-1 pb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
-                            Pre-Queue (Recently Listened)
-                          </div>
-                        )}
-                        {showNowPlayingLabel && (
-                          <div className="pt-3 pb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-[#1ed760]">
-                            Now Playing
-                          </div>
-                        )}
-                        {showUpNextLabel && (
-                          <div className="pt-3 pb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
-                            Up Next
-                          </div>
-                        )}
-                        <div
-                          className={`flex items-center justify-between gap-3 py-2.5 px-2 rounded-xl transition ${
-                            active ? 'bg-white/10' : 'hover:bg-white/5'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => playSong(track, queue)}
-                            className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
-                          >
-                            <span className="text-xs font-mono text-gray-400 w-5 text-center shrink-0">
-                              {active ? <Radio size={13} className="text-[#1ed760] mx-auto animate-pulse" /> : idx + 1}
-                            </span>
-                            <img
-                              src={track.image || '/logo.png'}
-                              alt={track.title}
-                              className="w-10 h-10 rounded-lg object-cover shrink-0 bg-black/40"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className={`text-xs font-bold truncate ${active ? 'text-[#1ed760]' : 'text-white'}`}>
-                                {track.title}
-                              </p>
-                              <p className="text-[11px] text-gray-400 truncate">
-                                {track.primaryArtistsText}
-                              </p>
+                <div
+                  ref={queueScrollRef}
+                  className="relative flex-1 overflow-y-auto no-scrollbar divide-y divide-white/5 mt-2 select-none"
+                >
+                  {(() => {
+                    const seenKeys = new Map();
+                    return queue.map((track, idx) => {
+                      const active = idx === queueIndex;
+                      const occ = (seenKeys.get(track.id) || 0) + 1;
+                      seenKeys.set(track.id, occ);
+                      const rowKey = `${track.id || 't'}-occ-${occ}`;
+                      const isDragging = draggingQueueKey === rowKey;
+                      const showPreQueueLabel = queueIndex > 0 && idx === 0;
+                      const showNowPlayingLabel = queueIndex > 0 && idx === queueIndex;
+                      const showUpNextLabel = idx === queueIndex + 1;
+                      return (
+                        <React.Fragment key={rowKey}>
+                          {showPreQueueLabel && (
+                            <div className="pt-1 pb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                              Pre-Queue (Recently Listened)
                             </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeFromQueue(idx)}
-                            className="p-1.5 rounded-lg text-gray-500 hover:text-rose-400 hover:bg-white/5 cursor-pointer"
-                            title="Remove from queue"
+                          )}
+                          {showNowPlayingLabel && (
+                            <div className="pt-3 pb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-[#1ed760]">
+                              Now Playing
+                            </div>
+                          )}
+                          {showUpNextLabel && (
+                            <div className="pt-3 pb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                              Up Next
+                            </div>
+                          )}
+                          <div
+                            ref={(el) => {
+                              queueRowRefs.current[idx] = el;
+                            }}
+                            style={
+                              isDragging
+                                ? { transform: `translate3d(0, ${dragTranslateY}px, 0)` }
+                                : undefined
+                            }
+                            className={`flex items-center justify-between gap-2.5 py-2.5 px-2 rounded-xl ${
+                              isDragging
+                                ? 'relative z-30 bg-[#1c2822] border border-[#1ed760] shadow-[0_14px_34px_rgba(0,0,0,0.7)] scale-[1.01] transition-shadow'
+                                : active
+                                  ? 'bg-white/10 transition-transform duration-150'
+                                  : 'hover:bg-white/5 transition-transform duration-150'
+                            }`}
                           >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </React.Fragment>
-                    );
-                  })}
+                            <button
+                              type="button"
+                              onPointerDown={(e) => startQueueRowDrag(e, idx, rowKey)}
+                              onPointerMove={moveQueueRowDrag}
+                              onPointerUp={endQueueRowDrag}
+                              onPointerCancel={endQueueRowDrag}
+                              className="p-1.5 -ml-1 rounded-lg text-neutral-400 hover:text-white cursor-grab active:cursor-grabbing touch-none shrink-0"
+                              title="Drag to reorder"
+                              aria-label={`Reorder ${track.title}`}
+                            >
+                              <GripHorizontal size={15} className="rotate-90" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => playSong(track, queue)}
+                              className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                            >
+                              <span className="text-xs font-mono text-gray-400 w-5 text-center shrink-0">
+                                {active ? <Radio size={13} className="text-[#1ed760] mx-auto animate-pulse" /> : idx + 1}
+                              </span>
+                              <img
+                                src={track.image || '/logo.png'}
+                                alt={track.title}
+                                className="w-10 h-10 rounded-lg object-cover shrink-0 bg-black/40"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className={`text-xs font-bold truncate ${active ? 'text-[#1ed760]' : 'text-white'}`}>
+                                  {track.title}
+                                </p>
+                                <p className="text-[11px] text-gray-400 truncate">
+                                  {track.primaryArtistsText}
+                                </p>
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeFromQueue(idx)}
+                              className="p-1.5 rounded-lg text-gray-500 hover:text-rose-400 hover:bg-white/5 cursor-pointer"
+                              title="Remove from queue"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </React.Fragment>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
             </div>
@@ -1739,17 +2143,74 @@ export default function GlobalMusicPlayer() {
             style={{ backgroundColor: palette.topColor }}
           >
             <div
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                const ratio = (e.clientX - rect.left) / rect.width;
-                seekTo(ratio * (duration || 1));
+              ref={dockTimelineRef}
+              role="slider"
+              aria-label="Seek timeline"
+              aria-valuemin={0}
+              aria-valuemax={Math.round(duration || 0)}
+              aria-valuenow={Math.round(currentTime || 0)}
+              tabIndex={0}
+              onPointerDown={(e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                e.stopPropagation();
+                dockTimelineDragRef.current = { active: true, pointerId: e.pointerId };
+                setIsDockTimelineScrubbing(true);
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {}
+                seekDockTimelineAtClientX(e.currentTarget, e.clientX);
               }}
-              className="h-1 w-full bg-white/15 cursor-pointer group"
-              title="Click to seek"
+              onPointerMove={(e) => {
+                if (!dockTimelineDragRef.current.active) return;
+                if (
+                  dockTimelineDragRef.current.pointerId != null &&
+                  e.pointerId !== dockTimelineDragRef.current.pointerId
+                ) {
+                  return;
+                }
+                e.stopPropagation();
+                seekDockTimelineAtClientX(e.currentTarget, e.clientX);
+              }}
+              onPointerUp={(e) => {
+                if (!dockTimelineDragRef.current.active) return;
+                e.stopPropagation();
+                seekDockTimelineAtClientX(e.currentTarget, e.clientX);
+                dockTimelineDragRef.current = { active: false, pointerId: null };
+                dockJustSeekedAtRef.current = Date.now();
+                setIsDockTimelineScrubbing(false);
+                try {
+                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {}
+              }}
+              onPointerCancel={(e) => {
+                if (!dockTimelineDragRef.current.active) return;
+                dockTimelineDragRef.current = { active: false, pointerId: null };
+                dockJustSeekedAtRef.current = Date.now();
+                setIsDockTimelineScrubbing(false);
+              }}
+              onLostPointerCapture={() => {
+                if (!dockTimelineDragRef.current.active) return;
+                dockTimelineDragRef.current = { active: false, pointerId: null };
+                setIsDockTimelineScrubbing(false);
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (Date.now() - dockJustSeekedAtRef.current < 250) return;
+                seekDockTimelineAtClientX(e.currentTarget, e.clientX);
+              }}
+              className="h-1 w-full bg-white/15 cursor-pointer group touch-none select-none"
+              title="Click, drag, or scroll to seek"
             >
               <div
-                className="h-full bg-white group-hover:h-1.5 transition-all"
-                style={{ width: `${progressPct}%` }}
+                className={`h-full bg-white transition-all ${
+                  isDockTimelineScrubbing ? 'h-1.5' : 'group-hover:h-1.5'
+                }`}
+                style={{
+                  width: `${progressPct}%`,
+                  ...(isDockTimelineScrubbing ? { transitionProperty: 'height' } : {}),
+                }}
               />
             </div>
 
