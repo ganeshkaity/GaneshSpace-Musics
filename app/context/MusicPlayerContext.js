@@ -23,7 +23,11 @@ import {
   updateUserPlaylist,
 } from '../lib/music/firestoreClient';
 import { DEFAULT_MUSIC_SETTINGS } from '../types/music';
-import { fetchAlgorithmicQueue, getNormalizedTitleKey } from '../lib/music/queueAlgorithm';
+import {
+  createTitleMatcher,
+  fetchAlgorithmicQueue,
+  getNormalizedTitleKey,
+} from '../lib/music/queueAlgorithm';
 
 const MusicPlayerContext = createContext(null);
 
@@ -651,7 +655,7 @@ export function MusicPlayerProvider({ children }) {
         selectedArtists: userProfile?.selectedArtists || settings?.selectedArtists || [],
         preferredLanguages: prefLangs,
         artworkSource: settings?.artworkSource || 'jiosaavn',
-        limit: 15,
+        limit: 20,
       });
 
       if (reqId !== null && reqId !== radioRequestIdRef.current) return [];
@@ -661,30 +665,42 @@ export function MusicPlayerProvider({ children }) {
         ...extraIds.map((idVal) => String(idVal)),
         ...recent75Ids,
       ]);
-      const blockedTitleSet = new Set(
-        [...extraTitles, ...recent75Titles]
-          .map((t) => getNormalizedTitleKey({ title: t }))
-          .filter(Boolean)
-      );
+      const baseQueueSnapshot = Array.isArray(queueRef.current) ? queueRef.current : activeQueue;
+      const syncSeenIds = new Set([
+        ...baseQueueSnapshot.map((t) => String(t?.id || '')),
+        ...blockedIdSet,
+      ]);
+      const syncTitleMatcher = createTitleMatcher([
+        ...baseQueueSnapshot,
+        ...extraTitles,
+        ...recent75Titles,
+      ]);
 
-      let addedTracks = [];
+      const addedTracks = [];
+      for (const t of incoming) {
+        if (!t?.id || syncSeenIds.has(String(t.id))) continue;
+        if (syncTitleMatcher.has(t)) continue;
+        syncSeenIds.add(String(t.id));
+        syncTitleMatcher.add(t);
+        addedTracks.push(t);
+      }
+      if (addedTracks.length === 0) return [];
+
+      queueRef.current = [...baseQueueSnapshot, ...addedTracks].slice(0, 120);
       setQueue((prev) => {
         const seenIds = new Set([...prev.map((t) => String(t?.id || '')), ...blockedIdSet]);
-        const seenTitles = new Set([
-          ...prev.map((t) => getNormalizedTitleKey(t)).filter(Boolean),
-          ...blockedTitleSet,
-        ]);
-        const uniqueIncoming = incoming.filter((t) => {
+        const titleMatcher = createTitleMatcher([...prev, ...extraTitles, ...recent75Titles]);
+        const uniqueIncoming = addedTracks.filter((t) => {
           if (!t?.id || seenIds.has(String(t.id))) return false;
-          const tk = getNormalizedTitleKey(t);
-          if (tk && seenTitles.has(tk)) return false;
+          if (titleMatcher.has(t)) return false;
           seenIds.add(String(t.id));
-          if (tk) seenTitles.add(tk);
+          titleMatcher.add(t);
           return true;
         });
-        addedTracks = uniqueIncoming;
         if (uniqueIncoming.length === 0) return prev;
-        return [...prev, ...uniqueIncoming].slice(0, 120);
+        const nextQueue = [...prev, ...uniqueIncoming].slice(0, 120);
+        queueRef.current = nextQueue;
+        return nextQueue;
       });
       return addedTracks;
     },
@@ -723,14 +739,13 @@ export function MusicPlayerProvider({ children }) {
       const reqId = ++radioRequestIdRef.current;
       const rawPreQueue = Array.isArray(options?.preQueue) ? options.preQueue : [];
       const seenPreIds = new Set([String(song.id)]);
-      const seenPreTitles = new Set([getNormalizedTitleKey(song)].filter(Boolean));
+      const preTitleMatcher = createTitleMatcher([song]);
       const cleanPreQueue = [];
       for (const item of rawPreQueue) {
         if (!item?.id || seenPreIds.has(String(item.id))) continue;
-        const tk = getNormalizedTitleKey(item);
-        if (tk && seenPreTitles.has(tk)) continue;
+        if (preTitleMatcher.has(item)) continue;
         seenPreIds.add(String(item.id));
-        if (tk) seenPreTitles.add(tk);
+        preTitleMatcher.add(item);
         cleanPreQueue.push(item);
         if (cleanPreQueue.length >= 6) break;
       }

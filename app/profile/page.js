@@ -39,7 +39,7 @@ function ProfilePageContent() {
   const searchParams = useSearchParams();
   const { currentUser, userProfile, updateUserProfile, logout } = useAuth();
   const { favorites, playlists, recentlyPlayed, followedArtists } = useMusicPlayer();
-  const { isInstalled, installReady, promptInstall } = usePwaInstall();
+  const { isInstalled, installReady } = usePwaInstall();
 
   const isEditOpen = searchParams?.get('edit_profile') === 'true';
 
@@ -345,14 +345,13 @@ function ProfilePageContent() {
 
           {installReady && !isInstalled && (
             <div className="pt-1">
-              <button
-                type="button"
-                onClick={promptInstall}
-                className="px-4 py-2.5 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition cursor-pointer"
+              <Link
+                href="/install-app"
+                className="px-4 py-2.5 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition"
               >
                 <Download size={15} />
                 <span>Install App</span>
-              </button>
+              </Link>
             </div>
           )}
         </footer>

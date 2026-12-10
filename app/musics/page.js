@@ -165,7 +165,7 @@ function MusicsHomeContent() {
     followedArtists,
     playAlbumOrPlaylist,
   } = useMusicPlayer();
-  const { isInstalled, installReady, promptInstall } = usePwaInstall();
+  const { isInstalled, installReady } = usePwaInstall();
 
   const [selectedLang, setSelectedLang] = useState(settings.preferredLanguage || 'hindi');
   const [homeData, setHomeData] = useState(null);
@@ -876,14 +876,13 @@ function MusicsHomeContent() {
                 and uninterrupted radio playback across devices.
               </p>
               {installReady && !isInstalled && (
-                <button
-                  type="button"
-                  onClick={promptInstall}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold transition cursor-pointer"
+                <Link
+                  href="/install-app"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold transition"
                 >
                   <Download size={14} />
                   <span>Install App</span>
-                </button>
+                </Link>
               )}
             </div>
 

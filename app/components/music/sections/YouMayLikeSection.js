@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Sparkles } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
-import { getNormalizedTitleKey } from '../../../lib/music/queueAlgorithm';
+import { createTitleMatcher, getNormalizedTitleKey } from '../../../lib/music/queueAlgorithm';
 import SongCard from '../cards/SongCard';
 import HorizontalScrollWrapper from './HorizontalScrollWrapper';
 
@@ -193,16 +193,15 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
             ...existingSongs.map((s) => String(s?.id || '')),
             ...recentBlocked.idSet,
           ]);
-          const seenTitles = new Set([
-            ...existingSongs.map((s) => getNormalizedTitleKey(s)).filter(Boolean),
-            ...recentBlocked.titleSet,
+          const titleMatcher = createTitleMatcher([
+            ...existingSongs,
+            ...recentBlocked.excludeTitles,
           ]);
           const fresh = data.songs.filter((s) => {
             if (!s?.id || seen.has(String(s.id))) return false;
-            const tk = getNormalizedTitleKey(s);
-            if (tk && seenTitles.has(tk)) return false;
+            if (titleMatcher.has(s)) return false;
             seen.add(String(s.id));
-            if (tk) seenTitles.add(tk);
+            titleMatcher.add(s);
             return true;
           });
           const merged = [...existingSongs, ...fresh];
@@ -238,12 +237,11 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
     fetchingPageRef.current = false;
     const cached = readYmlSessionCache(uid, sigKey);
     if (cached && cached.songs.length > 0) {
-      const seenCachedTitles = new Set(recentBlocked.titleSet);
+      const cacheTitleMatcher = createTitleMatcher(recentBlocked.excludeTitles);
       const filteredCached = cached.songs.filter((s) => {
         if (!s?.id || recentBlocked.idSet.has(String(s.id))) return false;
-        const tk = getNormalizedTitleKey(s);
-        if (tk && seenCachedTitles.has(tk)) return false;
-        if (tk) seenCachedTitles.add(tk);
+        if (cacheTitleMatcher.has(s)) return false;
+        cacheTitleMatcher.add(s);
         return true;
       });
       if (filteredCached.length > 0) {

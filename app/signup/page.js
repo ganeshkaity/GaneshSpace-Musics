@@ -97,7 +97,7 @@ function SignupPageContent() {
     sendPhoneOtp,
     updateUserProfile,
   } = useAuth();
-  const { isInstalled, installReady, promptInstall } = usePwaInstall();
+  const { isInstalled, installReady } = usePwaInstall();
 
   // Steps: 'email' (Img 2) -> 'password' -> 'details' (Step 1 of 2, Img 3) -> 'terms' (Step 2 of 2, Img 4)
   // Plus 'phone' sub-mode when choosing Sign up with phone number
@@ -1070,14 +1070,13 @@ function SignupPageContent() {
       {/* Bottom Legal Footnote (Matches Image 4) */}
       {installReady && !isInstalled && (
         <div className="mt-6">
-          <button
-            type="button"
-            onClick={promptInstall}
-            className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer"
+          <Link
+            href="/install-app"
+            className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold inline-flex items-center gap-2 transition"
           >
             <Download size={14} />
             <span>Install App</span>
-          </button>
+          </Link>
         </div>
       )}
 

@@ -11,7 +11,11 @@ import {
   resolvePreferredArtwork,
   tokenSimilarity,
 } from './matchers';
-import { getNormalizedTitleKey, rankAndDeduplicateQueueTracks } from './queueAlgorithm';
+import {
+  createTitleMatcher,
+  getNormalizedTitleKey,
+  rankAndDeduplicateQueueTracks,
+} from './queueAlgorithm';
 import {
   checkJioSaavnAvailability,
   getSaavnAlbumById,
@@ -959,15 +963,14 @@ export async function getYouMayLikeFeed({
     // Interleave round-robin across artists for variety (collect wider pool so post-exclusion leaves full page)
     const interleaved = [];
     const seenSongIds = new Set();
-    const seenTitleKeys = new Set();
+    const poolTitleMatcher = createTitleMatcher();
     const maxLen = Math.max(0, ...perArtistLists.map((list) => list.length));
     for (let row = 0; row < maxLen; row++) {
       for (const list of perArtistLists) {
         const s = list[row];
-        const tk = getNormalizedTitleKey(s);
-        if (s?.id && !seenSongIds.has(s.id) && (!tk || !seenTitleKeys.has(tk))) {
+        if (s?.id && !seenSongIds.has(s.id) && !poolTitleMatcher.has(s)) {
           seenSongIds.add(s.id);
-          if (tk) seenTitleKeys.add(tk);
+          poolTitleMatcher.add(s);
           interleaved.push(s);
           if (interleaved.length >= poolFetchLimit) break;
         }
@@ -982,15 +985,14 @@ export async function getYouMayLikeFeed({
         limit: poolFetchLimit,
       }).catch(() => ({ results: [] }));
       for (const s of langFallback.results || []) {
-        const tk = getNormalizedTitleKey(s);
         if (
           s?.id &&
           !seenSongIds.has(s.id) &&
-          (!tk || !seenTitleKeys.has(tk)) &&
+          !poolTitleMatcher.has(s) &&
           (!s.language || String(s.language).toLowerCase() === safeLang)
         ) {
           seenSongIds.add(s.id);
-          if (tk) seenTitleKeys.add(tk);
+          poolTitleMatcher.add(s);
           interleaved.push(s);
           if (interleaved.length >= poolFetchLimit) break;
         }
@@ -1000,10 +1002,9 @@ export async function getYouMayLikeFeed({
           limit: safeLimit,
         }).catch(() => []);
         for (const s of itunesBackfill || []) {
-          const tk = getNormalizedTitleKey(s);
-          if (s?.id && !seenSongIds.has(s.id) && (!tk || !seenTitleKeys.has(tk))) {
+          if (s?.id && !seenSongIds.has(s.id) && !poolTitleMatcher.has(s)) {
             seenSongIds.add(s.id);
-            if (tk) seenTitleKeys.add(tk);
+            poolTitleMatcher.add(s);
             interleaved.push(s);
             if (interleaved.length >= poolFetchLimit) break;
           }
@@ -1022,22 +1023,18 @@ export async function getYouMayLikeFeed({
     };
   });
 
-  // Filter out the user's recently played 75 tracks & any same-named songs outside cache
+  // Filter out the user's recently played 75 tracks & any same-named/variant songs outside cache
   const blockedIdSet = new Set((excludeIds || []).map((v) => String(v)).filter(Boolean));
-  const blockedTitleSet = new Set(
-    (excludeTitles || []).map((t) => getNormalizedTitleKey({ title: t })).filter(Boolean)
-  );
+  const blockedTitleMatcher = createTitleMatcher(excludeTitles);
   const filteredSongs = [];
   const postSeenIds = new Set();
-  const postSeenTitles = new Set();
   for (const s of poolResult?.songs || []) {
     if (!s?.id) continue;
     const idStr = String(s.id);
-    const tk = getNormalizedTitleKey(s);
     if (blockedIdSet.has(idStr) || postSeenIds.has(idStr)) continue;
-    if (tk && (blockedTitleSet.has(tk) || postSeenTitles.has(tk))) continue;
+    if (blockedTitleMatcher.has(s)) continue;
     postSeenIds.add(idStr);
-    if (tk) postSeenTitles.add(tk);
+    blockedTitleMatcher.add(s);
     filteredSongs.push(s);
     if (filteredSongs.length >= safeLimit) break;
   }

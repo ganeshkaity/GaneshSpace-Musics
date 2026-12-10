@@ -78,7 +78,7 @@ function LoginPageContent() {
     sendPasswordReset,
     logout,
   } = useAuth();
-  const { isInstalled, installReady, promptInstall } = usePwaInstall();
+  const { isInstalled, installReady } = usePwaInstall();
 
   const [mode, setMode] = useState('email'); // 'email' | 'password' | 'phone' | 'forgot' | '2fa'
   const [email, setEmail] = useState('');
@@ -709,14 +709,13 @@ function LoginPageContent() {
 
         {installReady && !isInstalled && (
           <div className="mt-6">
-            <button
-              type="button"
-              onClick={promptInstall}
-              className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer"
+            <Link
+              href="/install-app"
+              className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold inline-flex items-center gap-2 transition"
             >
               <Download size={14} />
               <span>Install App</span>
-            </button>
+            </Link>
           </div>
         )}
       </div>

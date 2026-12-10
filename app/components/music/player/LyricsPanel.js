@@ -100,7 +100,6 @@ export default function LyricsPanel({ song, compact = false }) {
     <div className={containerClass}>
       <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.08] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <Mic2 size={16} className="text-[#1ed760] shrink-0" />
           <div className="min-w-0">
             <h4 className="text-xs sm:text-sm font-black text-white truncate">
               {lyricsData?.hasSynced ? 'Lyrics' : 'Lyrics'}
@@ -109,8 +108,8 @@ export default function LyricsPanel({ song, compact = false }) {
               <span className="text-[10px] text-[#1ed760] font-semibold uppercase tracking-wider">
                 {lyricsData.hasSynced
                   ? isTrackingActiveSong && syncPaused
-                    ? 'Synced LRC'
-                    : 'Synced LRC'
+                    ? 'Tracking'
+                    : 'Paused'
                   : 'Plain Text'}
               </span>
             )}

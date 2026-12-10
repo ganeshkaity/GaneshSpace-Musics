@@ -5,15 +5,187 @@
  * user followed/selected artists, and language preferences.
  */
 
-import { normalizeTextForMatch } from './matchers';
+import { decodeHtmlEntities, normalizeTextForMatch } from './matchers';
 
-export function getNormalizedTitleKey(song) {
-  const raw = String(song?.title || '');
-  const stripped = raw
-    .replace(/\s+[-–—|]\s+(from|feat\.?|ft\.?|ost|soundtrack|version|remix|reprise|lofi|lo-fi|slowed|reverb|acoustic|unplugged|instrumental|karaoke|female|male|sad|chill|hindi|bengali|punjabi|tamil|telugu|cover).*$/i, '')
+const TRAILING_VARIANT_REGEX =
+  /\s+(?:by|feat\.?|ft\.?|featuring)\s+.*$|\s+(?:(?:female|male|sad|happy|romantic|chill|slowed(?:\s*(?:\+|&|and)?\s*reverb)?|lofi|lo\s*-?\s*fi|unplugged|acoustic|reprise|remix|instrumental|karaoke|cover|live|mashup|medley|duet|solo|extended|original|remastered|new|title|full|official|lyrical|lyrics|audio|video|8d|3d|hindi|bengali|punjabi|tamil|telugu|malayalam|kannada|marathi|bhojpuri|gujarati|odia|english)(?:\s+(?:version|ver|mix|track|song|audio|video|edit|flip|reverb))?)$/i;
+
+function foldIndianPhonetics(normTitle) {
+  return String(normTitle || '')
+    .toLowerCase()
+    .replace(/aa/g, 'a')
+    .replace(/ee/g, 'i')
+    .replace(/oo/g, 'u')
+    .replace(/ph/g, 'f')
+    .replace(/gh/g, 'g')
+    .replace(/kh/g, 'k')
+    .replace(/dh/g, 'd')
+    .replace(/th/g, 't')
+    .replace(/bh/g, 'b')
+    .replace(/sh/g, 's')
+    .replace(/q/g, 'k')
+    .replace(/z/g, 'j')
+    .replace(/w/g, 'v')
+    .replace(/([a-z0-9])\1+/g, '$1')
+    .replace(/\s+/g, '')
     .trim();
-  const norm = normalizeTextForMatch(stripped || raw);
-  return norm || raw.trim().toLowerCase();
+}
+
+function levenshteinDistance(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, i) => i);
+  for (let i = 1; i <= m; i += 1) {
+    const curr = [i];
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j += 1) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    prev = curr;
+  }
+  return prev[n];
+}
+
+function normalizedSimilarity(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const maxLen = Math.max(a.length, b.length);
+  if (maxLen === 0) return 1;
+  return 1 - levenshteinDistance(a, b) / maxLen;
+}
+
+/**
+ * Normalizes a song or title string down to its canonical base song name by stripping
+ * parenthetical tags "(Female Version)", "(From ...)", "[Lofi]", dash/pipe/label suffixes,
+ * and trailing version/gender/artist descriptors so re-uploads and covers match the original song.
+ */
+export function getNormalizedTitleKey(songOrTitle) {
+  const rawInput =
+    typeof songOrTitle === 'string' ? songOrTitle : String(songOrTitle?.title || '');
+  const decoded = decodeHtmlEntities(rawInput).trim();
+  if (!decoded) return '';
+
+  // 1. Strip parenthetical & bracketed annotations when non-empty base title remains
+  let base = decoded;
+  const withoutParens = base
+    .replace(/\s*[\(\[\{][^\)\]\}]{1,140}[\)\]\}]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (withoutParens.replace(/[^\p{L}\p{N}]/gu, '').length >= 2) {
+    base = withoutParens;
+  }
+
+  // 2. Strip dash/pipe/colon/slash suffixes ("Song - Arijit Singh", "Song | Female", "Song: Reprise")
+  const dashSplit = base.split(/\s+[-–—|/~:]+\s*|\s*[-–—|]+\s+/);
+  if (dashSplit.length > 1 && dashSplit[0].replace(/[^\p{L}\p{N}]/gu, '').length >= 2) {
+    base = dashSplit[0].trim();
+  }
+
+  // 3. Repeatedly strip trailing version/gender/format/language qualifiers
+  for (let i = 0; i < 4; i += 1) {
+    const next = base.replace(TRAILING_VARIANT_REGEX, '').trim();
+    if (!next || next === base || next.replace(/[^\p{L}\p{N}]/gu, '').length < 2) break;
+    base = next;
+  }
+
+  // 4. If a song object includes trailing artist/album/label name directly in title, strip it
+  if (typeof songOrTitle === 'object' && songOrTitle) {
+    const metaNames = [
+      songOrTitle.albumName,
+      songOrTitle.label,
+      ...(Array.isArray(songOrTitle.artists) ? songOrTitle.artists.map((a) => a?.name) : []),
+    ]
+      .map((v) => normalizeTextForMatch(v))
+      .filter((v) => v && v.length >= 3);
+
+    const candidateNorm = normalizeTextForMatch(base);
+    for (const meta of metaNames) {
+      if (
+        candidateNorm.endsWith(` ${meta}`) &&
+        candidateNorm.length - meta.length - 1 >= 3
+      ) {
+        base = candidateNorm.slice(0, candidateNorm.length - meta.length - 1).trim();
+        break;
+      }
+    }
+  }
+
+  const finalNorm = normalizeTextForMatch(base) || normalizeTextForMatch(decoded);
+  return finalNorm || decoded.toLowerCase();
+}
+
+export function getTitleMatchSignature(songOrTitle) {
+  const norm = getNormalizedTitleKey(songOrTitle);
+  const compact = norm.replace(/\s+/g, '');
+  const phonetic = foldIndianPhonetics(norm);
+  return { norm, compact, phonetic };
+}
+
+export function areTitlesSameSong(songOrTitleA, songOrTitleB) {
+  const sigA = getTitleMatchSignature(songOrTitleA);
+  const sigB = getTitleMatchSignature(songOrTitleB);
+  if (!sigA.norm || !sigB.norm) return false;
+  if (sigA.norm === sigB.norm) return true;
+  if (sigA.compact.length >= 4 && sigA.compact === sigB.compact) return true;
+  if (sigA.phonetic.length >= 4 && sigA.phonetic === sigB.phonetic) return true;
+  if (
+    Math.min(sigA.compact.length, sigB.compact.length) >= 7 &&
+    (normalizedSimilarity(sigA.compact, sigB.compact) >= 0.87 ||
+      normalizedSimilarity(sigA.phonetic, sigB.phonetic) >= 0.88)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function createTitleMatcher(initialItems = []) {
+  const normSet = new Set();
+  const compactSet = new Set();
+  const phoneticSet = new Set();
+  const fuzzyPool = [];
+
+  const hasSig = (sig) => {
+    if (!sig.norm) return false;
+    if (normSet.has(sig.norm)) return true;
+    if (sig.compact.length >= 4 && compactSet.has(sig.compact)) return true;
+    if (sig.phonetic.length >= 4 && phoneticSet.has(sig.phonetic)) return true;
+    if (sig.compact.length >= 7) {
+      for (const prev of fuzzyPool) {
+        if (prev.compact.length < 7) continue;
+        if (Math.abs(prev.compact.length - sig.compact.length) > 4) continue;
+        if (
+          normalizedSimilarity(prev.compact, sig.compact) >= 0.87 ||
+          normalizedSimilarity(prev.phonetic, sig.phonetic) >= 0.88
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const add = (item) => {
+    const sig = getTitleMatchSignature(item);
+    if (!sig.norm) return;
+    normSet.add(sig.norm);
+    if (sig.compact.length >= 4) compactSet.add(sig.compact);
+    if (sig.phonetic.length >= 4) phoneticSet.add(sig.phonetic);
+    if (sig.compact.length >= 7 && fuzzyPool.length < 300) {
+      fuzzyPool.push(sig);
+    }
+  };
+
+  for (const item of Array.isArray(initialItems) ? initialItems : []) {
+    add(item);
+  }
+
+  return {
+    has: (item) => hasSig(getTitleMatchSignature(item)),
+    add,
+  };
 }
 
 export function scoreCandidateTrack(
@@ -108,12 +280,11 @@ export function rankAndDeduplicateQueueTracks(
   } = {}
 ) {
   const seenIds = new Set(excludeIds.map((id) => String(id)));
-  const seenTitles = new Set(excludeTitles.map((t) => normalizeTextForMatch(t) || String(t).toLowerCase()).filter(Boolean));
+  const blockedMatcher = createTitleMatcher(excludeTitles);
 
   if (seedSong?.id) seenIds.add(String(seedSong.id));
   if (seedSong?.title) {
-    const seedTitleKey = getNormalizedTitleKey(seedSong);
-    if (seedTitleKey) seenTitles.add(seedTitleKey);
+    blockedMatcher.add(seedSong);
   }
 
   const followedArtistIds = new Set(followedArtists.map((a) => String(a?.id || '')).filter(Boolean));
@@ -121,16 +292,15 @@ export function rankAndDeduplicateQueueTracks(
     followedArtists.map((a) => String(a?.name || '').trim().toLowerCase()).filter(Boolean)
   );
 
-  const uniqueMap = new Map();
+  const uniqueEntries = [];
   for (const entry of taggedCandidates) {
     const song = entry?.song || entry;
     const sourceTag = entry?.sourceTag || 'search';
     if (!song?.id) continue;
 
     const idStr = String(song.id);
-    const titleKey = getNormalizedTitleKey(song);
     if (seenIds.has(idStr)) continue;
-    if (titleKey && seenTitles.has(titleKey)) continue;
+    if (blockedMatcher.has(song)) continue;
 
     const sc = scoreCandidateTrack(song, {
       seedSong,
@@ -140,13 +310,17 @@ export function rankAndDeduplicateQueueTracks(
       sourceTag,
     });
 
-    const existing = uniqueMap.get(titleKey || idStr);
-    if (!existing || sc > existing.score) {
-      uniqueMap.set(titleKey || idStr, { song, score: sc });
+    const matchIdx = uniqueEntries.findIndex(
+      (item) => String(item.song.id) === idStr || areTitlesSameSong(item.song, song)
+    );
+    if (matchIdx === -1) {
+      uniqueEntries.push({ song, score: sc });
+    } else if (sc > uniqueEntries[matchIdx].score) {
+      uniqueEntries[matchIdx] = { song, score: sc };
     }
   }
 
-  const ranked = Array.from(uniqueMap.values())
+  const ranked = uniqueEntries
     .sort((a, b) => b.score - a.score)
     .map((x) => x.song);
 
@@ -169,10 +343,9 @@ export function rankAndDeduplicateQueueTracks(
     if (pickIdx === -1) pickIdx = 0;
 
     const [picked] = pool.splice(pickIdx, 1);
-    const pTitle = getNormalizedTitleKey(picked);
-    if (!seenIds.has(String(picked.id)) && (!pTitle || !seenTitles.has(pTitle))) {
+    if (!seenIds.has(String(picked.id)) && !blockedMatcher.has(picked)) {
       seenIds.add(String(picked.id));
-      if (pTitle) seenTitles.add(pTitle);
+      blockedMatcher.add(picked);
       finalQueue.push(picked);
       lastArtist = String(picked?.artists?.[0]?.name || picked?.primaryArtistsText || '')
         .split(',')[0]

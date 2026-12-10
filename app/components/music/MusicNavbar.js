@@ -42,7 +42,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
   const { currentUser, userProfile, logout } = useAuth();
   const uid = currentUser?.uid || '';
   const { settings, setSettingsModalOpen, currentTrack, isPlaying, setIsExpanded, clearQueue } = useMusicPlayer();
-  const { isInstalled, installReady, promptInstall } = usePwaInstall();
+  const { isInstalled, installReady } = usePwaInstall();
 
   const [query, setQuery] = useState(initialQuery);
   const [focused, setFocused] = useState(false);
@@ -365,15 +365,14 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
           )}
 
           {isMusicHome && installReady && !isInstalled && (
-            <button
-              type="button"
-              onClick={promptInstall}
-              className="hidden md:flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold transition cursor-pointer shrink-0"
+            <Link
+              href="/install-app"
+              className="hidden md:flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold transition shrink-0"
               title="Install GaneshSpace Music App"
             >
               <Download size={14} />
               <span>Install App</span>
-            </button>
+            </Link>
           )}
 
           <Link
@@ -712,17 +711,14 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                 {installReady && !isInstalled && (
                   <>
                     <div className="my-2 border-t border-white/10" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeMobileMenu();
-                        promptInstall();
-                      }}
-                      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-[#1ed760] hover:bg-[#1ed760]/15 transition cursor-pointer text-left"
+                    <Link
+                      href="/install-app"
+                      onClick={closeMobileMenu}
+                      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-[#1ed760] hover:bg-[#1ed760]/15 transition text-left"
                     >
                       <Download size={17} />
                       <span>Install App</span>
-                    </button>
+                    </Link>
                   </>
                 )}
               </nav>
