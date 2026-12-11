@@ -47,6 +47,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
   const [query, setQuery] = useState(initialQuery);
   const [focused, setFocused] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [scrollGlassProgress, setScrollGlassProgress] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
@@ -70,12 +71,22 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
   });
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onScroll = () => setScrolled(window.scrollY > 18);
+    if (typeof window === 'undefined') return undefined;
+    const onScroll = () => {
+      const y = window.scrollY || 0;
+      setScrolled(y > 18);
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const target15Pct = Math.max(80, maxScroll * 0.15);
+      setScrollGlassProgress(Math.min(1, Math.max(0, y / target15Pct)));
+    };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [pathname]);
 
   useEffect(() => {
     setQuery(initialQuery);
@@ -210,11 +221,46 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
   return (
     <>
     <header
-      className={`${isMusicHome ? 'fixed top-0 left-0 right-0' : 'relative'} z-40 w-full transition-colors duration-300 ${
-        scrolled
-          ? 'bg-black/40 backdrop-blur-xl border-b border-white/[0.12] shadow-lg'
-          : 'bg-white/[0.04] backdrop-blur-md border-b border-white/[0.08]'
+      className={`${
+        isMusicHome
+          ? 'fixed top-0 left-0 right-0 z-40 w-full transition-all duration-300'
+          : `relative z-40 w-full transition-colors duration-300 ${
+              scrolled
+                ? 'bg-black/40 backdrop-blur-xl border-b border-white/[0.12] shadow-lg'
+                : 'bg-white/[0.04] backdrop-blur-md border-b border-white/[0.08]'
+            }`
       }`}
+      style={
+        isMusicHome
+          ? mobileSearchOpen
+            ? {
+                backgroundColor: 'rgba(10, 14, 12, 0.85)',
+                backdropFilter: 'blur(18px)',
+                WebkitBackdropFilter: 'blur(18px)',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.12)',
+                boxShadow: '0 10px 30px rgba(0, 0, 0, 0.35)',
+              }
+            : {
+                backgroundColor:
+                  scrollGlassProgress > 0.01
+                    ? `rgba(0, 0, 0, ${(0.42 * scrollGlassProgress).toFixed(3)})`
+                    : 'rgba(0, 0, 0, 0)',
+                backdropFilter:
+                  scrollGlassProgress > 0.02
+                    ? `blur(${(18 * scrollGlassProgress).toFixed(1)}px)`
+                    : 'none',
+                WebkitBackdropFilter:
+                  scrollGlassProgress > 0.02
+                    ? `blur(${(18 * scrollGlassProgress).toFixed(1)}px)`
+                    : 'none',
+                borderBottom: `1px solid rgba(255, 255, 255, ${(0.12 * scrollGlassProgress).toFixed(3)})`,
+                boxShadow:
+                  scrollGlassProgress > 0.1
+                    ? `0 10px 30px rgba(0, 0, 0, ${(0.35 * scrollGlassProgress).toFixed(3)})`
+                    : 'none',
+              }
+          : undefined
+      }
     >
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-12 md:h-14 flex items-center justify-between gap-3 md:gap-6">
         {/* LEFT: Step Back + Home Buttons (hidden on / and /musics) + Crisp Editorial Brand */}
@@ -321,10 +367,10 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
                 setMobileSearchOpen((o) => !o);
               }
             }}
-            className={`md:hidden w-8 h-8 rounded-lg flex items-center justify-center backdrop-blur-md border transition cursor-pointer ${
+            className={`md:hidden w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${
               !isSearchPage && mobileSearchOpen
                 ? 'bg-[#1ed760] text-black border-[#1ed760]'
-                : 'bg-white/[0.10] hover:bg-white/[0.18] border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-white'
+                : ' shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-white'
             }`}
             title={isSearchPage ? 'Focus Search Bar' : 'Toggle Search'}
             aria-label={isSearchPage ? 'Focus Search Bar' : 'Toggle Search'}
@@ -447,7 +493,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
           <button
             type="button"
             onClick={openMobileMenu}
-            className="md:hidden w-8 h-8 rounded-lg flex items-center justify-center bg-white/[0.10] hover:bg-white/[0.18] backdrop-blur-md border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-white transition cursor-pointer shrink-0"
+            className="md:hidden w-8 h-8 rounded-lg flex items-center justify-center  shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-white transition cursor-pointer shrink-0"
             title="Open Menu"
             aria-label="Open Navigation Menu"
             aria-expanded={mobileMenuOpen}
@@ -464,7 +510,6 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
         </div>
       )}
     </header>
-    {isMusicHome && <div className="h-12 md:h-14 w-full shrink-0" aria-hidden="true" />}
 
       {/* Mobile Slide-Over Sidebar Drawer (Portaled to body above player dock) */}
       {mounted &&

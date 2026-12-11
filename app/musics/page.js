@@ -7,7 +7,6 @@ import {
   TrendingUp,
   Sparkles,
   Users,
-  Heart,
   ListMusic,
   History,
   Globe,
@@ -133,24 +132,6 @@ function savePersistedUiState(uid, patch) {
   PERSISTED_UI_STATE_BY_UID.set(uid, next);
   writeStorageJson(getUiStateStorageKey(uid), next);
 }
-
-function getTimeGreeting() {
-  const hr = new Date().getHours();
-  if (hr < 12) return 'Good morning';
-  if (hr < 17) return 'Good afternoon';
-  return 'Good evening';
-}
-
-const HOME_TAGLINES = [
-  'Your music, your mood, your library.',
-  'Fresh tracks tuned to your taste.',
-  'Hit play and let the rhythm lead.',
-  'Curated sounds for right now.',
-  'Every beat synced across your sessions.',
-  'Discover your next favorite song today.',
-  'Turn up the sound and unwind.',
-  'Made for your ears, all day long.',
-];
 
 function MusicsHomeContent() {
   const { currentUser, userProfile } = useAuth();
@@ -502,21 +483,6 @@ function MusicsHomeContent() {
     };
   }, [seedTrackId, settings.artworkSource, uid]);
 
-  const greeting = useMemo(() => getTimeGreeting(), []);
-  const firstName = useMemo(() => {
-    const raw =
-      userProfile?.displayName ||
-      currentUser?.displayName ||
-      currentUser?.email?.split('@')[0] ||
-      '';
-    return raw.trim().split(/\s+/)[0] || '';
-  }, [userProfile?.displayName, currentUser?.displayName, currentUser?.email]);
-
-  const [tagline, setTagline] = useState(HOME_TAGLINES[0]);
-  useEffect(() => {
-    setTagline(HOME_TAGLINES[Math.floor(Math.random() * HOME_TAGLINES.length)]);
-  }, []);
-
   const primaryLang = (settings.preferredLanguage || userProfile?.preferredLanguage || 'hindi').toLowerCase();
   const primaryLangLabel =
     SUPPORTED_LANGUAGES.find((l) => l.id === primaryLang)?.label || 'Indian';
@@ -528,48 +494,37 @@ function MusicsHomeContent() {
   const recommendedPlaylists = homeData?.recommendedPlaylists || [];
 
   return (
-    <div
-      className="min-h-screen text-white pb-36 md:pb-24 overflow-x-clip"
-      style={{
-        background: 'linear-gradient(180deg, #163326 0%, #121212 360px, #121212 100%)',
-      }}
-    >
+    <div className="min-h-screen bg-[#121212] text-white pb-36 md:pb-24 overflow-x-clip">
       <MusicNavbar />
 
-      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-5 sm:pt-7 space-y-9 sm:space-y-10">
-        {/* A. GREETING & DAILY MIX CAROUSEL (Column on Mobile, Side-by-Side Row on Desktop) */}
-        <section className="space-y-5">
-          <div className="grid grid-cols-1 lg:grid-cols-12 lg:items-center gap-5 lg:gap-8">
-            <div className="lg:col-span-5 space-y-1.5 min-w-0">
-              {homeData?.fallbackUsed && (
-                <span className="inline-block mb-1 px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
-                  iTunes Fallback Active
-                </span>
-              )}
-              <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white flex items-center gap-2.5 flex-wrap">
-                <span>{firstName ? `${greeting}, ${firstName}` : greeting}</span>
-                <Heart size={26} className="text-[#1ed760] fill-[#1ed760] shrink-0" aria-hidden="true" />
-              </h1>
-              <p className="text-xs sm:text-sm text-neutral-300">{tagline}</p>
-            </div>
-
-            <div className="lg:col-span-7 min-w-0">
-              <DailyMixCarousel
-                selectedLang={primaryLang}
-                selectedLangLabel={primaryLangLabel}
-                trendingSongs={dailyMixSeedSongs.length > 0 ? dailyMixSeedSongs : trendingSongs}
-                mostPlayedWeekly={mostPlayedWeekly}
-                favorites={favorites}
-                recentlyPlayed={recentlyPlayed}
-                recommendedForYou={recommendedForYou}
-                followedArtists={followedArtists}
-                userProfile={userProfile}
-                artworkSource={settings.artworkSource || 'jiosaavn'}
-              />
-            </div>
+      {/* A. FULL-WIDTH EDGE-TO-EDGE HERO SLIDING BANNERS (Zero Container Borders) */}
+      <section className="w-full relative">
+        {homeData?.fallbackUsed && (
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-2">
+            <span className="inline-block px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
+              iTunes Fallback Active
+            </span>
           </div>
+        )}
 
-          {/* Language Underline Strip */}
+        <DailyMixCarousel
+          selectedLang={primaryLang}
+          selectedLangLabel={primaryLangLabel}
+          trendingSongs={dailyMixSeedSongs.length > 0 ? dailyMixSeedSongs : trendingSongs}
+          mostPlayedWeekly={mostPlayedWeekly}
+          favorites={favorites}
+          recentlyPlayed={recentlyPlayed}
+          recommendedForYou={recommendedForYou}
+          followedArtists={followedArtists}
+          popularArtists={popularArtists}
+          userProfile={userProfile}
+          artworkSource={settings.artworkSource || 'jiosaavn'}
+        />
+      </section>
+
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-2 sm:pt-3 space-y-9 sm:space-y-10">
+        {/* Language Underline Strip */}
+        <section>
           <div className="border-b border-white/10 flex items-center gap-5 overflow-x-auto no-scrollbar">
             {SUPPORTED_LANGUAGES.map((lang) => {
               const active = selectedLang === lang.id;
@@ -777,19 +732,19 @@ function MusicsHomeContent() {
               key={`home-lang-${lang.id}`}
               href={`/musics/language/${encodeURIComponent(lang.id)}`}
               style={{ background: lang.cardBg }}
-              className="group relative overflow-hidden rounded-xl p-3.5 h-[88px] flex items-center justify-between gap-2 text-left border border-white/10 hover:border-white/30 transition-all duration-200 hover:-translate-y-0.5 shadow-md"
+              className="group relative overflow-hidden rounded-xl p-3.5 h-[88px] flex items-center justify-between gap-2 text-left border border-white/20 hover:border-white/45 transition-all duration-200 hover:-translate-y-0.5 shadow-lg"
             >
               <div className="flex flex-col min-w-0 z-10">
-                <span className="text-base font-black text-white leading-tight truncate">
+                <span className="text-base font-black text-white leading-tight truncate drop-shadow-sm">
                   {lang.nativeLabel}
                 </span>
-                <span className="text-[11px] font-semibold text-white/75 mt-0.5 truncate">
+                <span className="text-[11px] font-bold text-white/90 mt-0.5 truncate">
                   {lang.label}
                 </span>
               </div>
               <span
                 aria-hidden="true"
-                className="text-3xl sm:text-4xl font-black text-white/25 group-hover:text-white/35 transition select-none shrink-0 leading-none"
+                className="text-3xl sm:text-4xl font-black text-white/35 group-hover:text-white/50 transition select-none shrink-0 leading-none"
               >
                 {lang.glyph}
               </span>

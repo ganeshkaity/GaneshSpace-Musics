@@ -1,4 +1,3 @@
-import sharp from 'sharp';
 import {
   firestoreDeleteDoc,
   firestoreGetDoc,
@@ -34,40 +33,6 @@ const INDIAN_LANGUAGE_SET = new Set(INDIAN_NOTIFICATION_LANGUAGES);
 
 function randomNextDelayMs() {
   return Math.floor(MIN_INTERVAL_MS + Math.random() * (MAX_INTERVAL_MS - MIN_INTERVAL_MS));
-}
-
-function escapeXml(str = '') {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function wrapTextLines(text = '', maxCharsPerLine = 26, maxLines = 2) {
-  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
-  const lines = [];
-  let current = '';
-
-  for (const w of words) {
-    const candidate = current ? `${current} ${w}` : w;
-    if (candidate.length <= maxCharsPerLine) {
-      current = candidate;
-    } else {
-      if (current) lines.push(current);
-      current = w.slice(0, maxCharsPerLine);
-      if (lines.length >= maxLines) break;
-    }
-  }
-  if (current && lines.length < maxLines) {
-    lines.push(current);
-  }
-  if (lines.length === maxLines && words.join(' ').length > lines.join(' ').length + 2) {
-    const last = lines[maxLines - 1];
-    lines[maxLines - 1] = last.length > 3 ? `${last.slice(0, -1)}...` : last;
-  }
-  return lines;
 }
 
 function pickFallbackCornyCopy(song) {
@@ -173,103 +138,9 @@ export async function generateCornyNotificationCopy(song) {
   return pickFallbackCornyCopy(song);
 }
 
-async function fetchImageAsDataUrl(url) {
-  if (!url || !url.startsWith('http')) return null;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
-    const res = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
-    if (!res.ok) return null;
-    const ctype = res.headers.get('content-type') || 'image/jpeg';
-    const buf = Buffer.from(await res.arrayBuffer());
-    return `data:${ctype};base64,${buf.toString('base64')}`;
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Composites a 1200x630 notification banner PNG via sharp + SVG with song poster artwork & Hinglish text,
- * then uploads it directly to ImgBB via NEXT_SECRET_IMGBB_API_KEY.
- */
-export async function generateAndUploadSongBanner({ song, bannerTagline = '' }) {
-  const imgbbKey = (process.env.NEXT_SECRET_IMGBB_API_KEY || '').trim();
-  if (!imgbbKey || !song) return null;
-
-  try {
-    const posterDataUrl = await fetchImageAsDataUrl(song.image || '');
-    const headlineLines = wrapTextLines(bannerTagline || 'Turn up the heat and hit play', 24, 2);
-    const songTitle = String(song.title || 'Trending Mix').slice(0, 34);
-    const artistText = String(song.primaryArtistsText || song.subtitle || 'GaneshSpace Music').slice(0, 44);
-
-    const headlineSvg = headlineLines
-      .map(
-        (line, idx) =>
-          `<text x="510" y="${255 + idx * 58}" font-family="DejaVu Sans, Segoe UI, Arial, sans-serif" font-size="44" font-weight="800" fill="#ffffff">${escapeXml(
-            line
-          )}</text>`
-      )
-      .join('');
-
-    const titleY = headlineLines.length > 1 ? 395 : 345;
-    const artistY = titleY + 46;
-
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
-      <defs>
-        <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="#17422c" />
-          <stop offset="52%" stop-color="#0d1712" />
-          <stop offset="100%" stop-color="#070809" />
-        </linearGradient>
-        <clipPath id="posterClip">
-          <rect x="64" y="120" width="390" height="390" rx="28" ry="28" />
-        </clipPath>
-      </defs>
-
-      <rect width="1200" height="630" fill="url(#bgGrad)" />
-      <circle cx="1050" cy="110" r="240" fill="#1ed760" fill-opacity="0.08" />
-
-      <rect x="61" y="117" width="396" height="396" rx="30" ry="30" fill="#16221c" stroke="#1ed760" stroke-opacity="0.45" stroke-width="3" />
-      ${
-        posterDataUrl
-          ? `<image href="${posterDataUrl}" x="64" y="120" width="390" height="390" clip-path="url(#posterClip)" preserveAspectRatio="xMidYMid slice" />`
-          : `<text x="259" y="328" text-anchor="middle" font-family="DejaVu Sans, Segoe UI, Arial, sans-serif" font-size="38" font-weight="900" fill="#1ed760">GaneshSpace</text>`
-      }
-
-      <rect x="510" y="138" width="256" height="44" rx="8" ry="8" fill="#1ed760" fill-opacity="0.16" stroke="#1ed760" stroke-opacity="0.5" stroke-width="1.5" />
-      <text x="638" y="167" text-anchor="middle" font-family="DejaVu Sans, Segoe UI, Arial, sans-serif" font-size="18" font-weight="800" fill="#1ed760" letter-spacing="1.5">GANESHSPACE MUSIC</text>
-
-      ${headlineSvg}
-
-      <text x="510" y="${titleY}" font-family="DejaVu Sans, Segoe UI, Arial, sans-serif" font-size="32" font-weight="800" fill="#1ed760">${escapeXml(
-      songTitle
-    )}</text>
-      <text x="510" y="${artistY}" font-family="DejaVu Sans, Segoe UI, Arial, sans-serif" font-size="22" font-weight="600" fill="#b8c2bc">${escapeXml(
-      artistText
-    )}</text>
-    </svg>`;
-
-    const pngBuffer = await sharp(Buffer.from(svg)).png().toBuffer();
-    const form = new URLSearchParams();
-    form.set('image', pngBuffer.toString('base64'));
-    form.set('name', `gs-banner-${Date.now()}`);
-
-    const uploadRes = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(imgbbKey)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: form.toString(),
-    });
-    if (!uploadRes.ok) return null;
-    const uploadJson = await uploadRes.json();
-    return uploadJson?.data?.display_url || uploadJson?.data?.url || null;
-  } catch (err) {
-    console.error('[Push Banner] ImgBB upload failed:', err);
-    return null;
-  }
-}
-
-/**
- * Picks a real song, builds AI copy + optional ImgBB banner, and sends push via FCM HTTP v1 API.
+ * Picks a real Indian song, builds AI copy, attaches its cover image directly,
+ * and sends push via FCM HTTP v1 API.
  */
 export async function dispatchRandomPushNotification({
   forceBanner = null,
@@ -339,21 +210,12 @@ export async function dispatchRandomPushNotification({
     pool.length > 0 ? pool[Math.floor(Math.random() * Math.min(pool.length, 15))] : null;
 
   const copy = await generateCornyNotificationCopy(pickedSong);
-  const shouldGenerateBanner =
-    forceBanner === true || (forceBanner !== false && Math.random() < 0.6);
-
-  let imageUrl = pickedSong?.image || '';
-  let bannerGenerated = false;
-  if (shouldGenerateBanner && pickedSong) {
-    const uploadedBanner = await generateAndUploadSongBanner({
-      song: pickedSong,
-      bannerTagline: copy.bannerTagline,
-    });
-    if (uploadedBanner) {
-      imageUrl = uploadedBanner;
-      bannerGenerated = true;
-    }
-  }
+  const rawCover = String(pickedSong?.image || '').trim();
+  const imageUrl = rawCover.startsWith('http')
+    ? rawCover.replace(/-(?:50x50|150x150|250x250)\.(jpg|jpeg|png|webp)$/i, '-500x500.$1')
+    : '';
+  const bannerGenerated = false;
+  void forceBanner;
 
   const targetUrl = pickedSong?.id
     ? `/musics/song/${encodeURIComponent(pickedSong.id)}`
@@ -381,7 +243,7 @@ export async function dispatchRandomPushNotification({
           title: copy.title,
           body: copy.body,
           image: imageUrl || '',
-          type: bannerGenerated ? 'ai_banner_push' : 'ai_text_push',
+          type: 'ai_song_cover_push',
         },
         webpush: {
           notification: {

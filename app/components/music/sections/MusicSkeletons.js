@@ -4,15 +4,11 @@ import React from 'react';
 
 export function MusicCardSkeletonItem() {
   return (
-    <div className="w-[158px] sm:w-[180px] shrink-0 rounded-xl bg-[#181818] border border-white/[0.04] p-3 space-y-3">
+    <div className="w-[148px] sm:w-[172px] shrink-0 space-y-2">
       <div className="aspect-square w-full rounded-lg bg-white/10 animate-pulse" />
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <div className="h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
         <div className="h-2.5 w-3/5 rounded bg-white/5 animate-pulse" />
-      </div>
-      <div className="pt-2 border-t border-white/[0.06] flex justify-between">
-        <div className="h-2.5 w-8 rounded bg-white/5 animate-pulse" />
-        <div className="h-2.5 w-10 rounded bg-white/5 animate-pulse" />
       </div>
     </div>
   );

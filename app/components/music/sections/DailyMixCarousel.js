@@ -4,13 +4,71 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Disc3, ListMusic, Loader2, Pause, Play, Shuffle, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Disc3, ListMusic, Loader2, Play, Shuffle, X } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import { fetchAlgorithmicQueue } from '../../../lib/music/queueAlgorithm';
 import { formatDurationCompact } from '../../../lib/music/matchers';
 
 const AUTO_SLIDE_MS = 10000;
 const TRANSITION_MS = 450;
+
+// Module-level session caches persist banner backdrops & slide index across SPA navigation
+// and automatically clear on a full browser page refresh.
+const HERO_BACKDROP_SESSION_CACHE = new Map();
+const HERO_ACTIVE_SLIDE_MEM = new Map();
+// Module-level image quality verdict cache: url -> 'good' | 'bad' | 'pending'
+const IMAGE_QUALITY_VERDICT_CACHE = new Map();
+const IMAGE_PROBE_PROMISES = new Map();
+const PRELOADED_IMG_ELEMENTS = new Map();
+const IMAGE_QUALITY_MIN_PX = 240;
+
+// Whitelisted hero artists (normalized key -> aliases)
+const HERO_ARTIST_WHITELIST = [
+  { key: 'arijit singh', aliases: ['arijit singh'] },
+  { key: 'shreya ghoshal', aliases: ['shreya ghoshal', 'shreya ghosal'] },
+  { key: 'jubin nautiyal', aliases: ['jubin nautiyal'] },
+  { key: 'sunidhi chauhan', aliases: ['sunidhi chauhan'] },
+  { key: 'anirudh ravichander', aliases: ['anirudh ravichander', 'anirudh'] },
+  { key: 'alka yagnik', aliases: ['alka yagnik'] },
+  { key: 'udit narayan', aliases: ['udit narayan'] },
+  { key: 'yo yo honey singh', aliases: ['yo yo honey singh', 'honey singh'] },
+  { key: 'shankar mahadevan', aliases: ['shankar mahadevan'] },
+  { key: 'lata mangeshkar', aliases: ['lata mangeshkar'] },
+  { key: 'asha bhosle', aliases: ['asha bhosle'] },
+  { key: 'kumar sanu', aliases: ['kumar sanu'] },
+  { key: 'shaan', aliases: ['shaan'] },
+  { key: 'palak muchhal', aliases: ['palak muchhal'] },
+  { key: 'divine', aliases: ['divine'] },
+  { key: 'gippy grewal', aliases: ['gippy grewal'] },
+  { key: 'sonu nigam', aliases: ['sonu nigam'] },
+  { key: 'a r rahman', aliases: ['a r rahman', 'ar rahman'] },
+  { key: 'diljit dosanjh', aliases: ['diljit dosanjh'] },
+  { key: 'badshah', aliases: ['badshah'] },
+  { key: 'neha kakkar', aliases: ['neha kakkar'] },
+  { key: 'kk', aliases: ['kk', 'k k'] },
+  { key: 'darshan raval', aliases: ['darshan raval'] },
+];
+
+const HERO_WHITELIST_ALIAS_MAP = new Map();
+for (const entry of HERO_ARTIST_WHITELIST) {
+  for (const alias of entry.aliases) {
+    HERO_WHITELIST_ALIAS_MAP.set(alias, entry.key);
+  }
+}
+
+function normalizeHeroArtistKey(rawName) {
+  const cleaned = String(rawName || '')
+    .toLowerCase()
+    .replace(/\./g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return HERO_WHITELIST_ALIAS_MAP.get(cleaned) || '';
+}
+
+const HERO_EXTRA_ARTISTS_MEM = new Map();
+const HERO_EXTRA_FETCHED_NAMES = new Set();
 
 const VIBE_MATCHERS = [
   { label: 'Romantic', regex: /\b(love|ishq|dil|pyaar|pyar|romantic|mohabbat|jaan|heart|tera|mere)\b/i },
@@ -45,6 +103,95 @@ function dedupeById(list = []) {
   return out;
 }
 
+function toHighResImageUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw || !raw.startsWith('http')) return '';
+  return raw
+    .replace(/([-_])(?:50x50|150x150|250x250)\.(jpg|jpeg|png|webp)$/i, '$1500x500.$2')
+    .replace(/\/(60|100)x\1bb\.(jpg|jpeg|png|webp)$/i, '/600x600bb.$2');
+}
+
+function isUsableArtistPhoto(url) {
+  const clean = toHighResImageUrl(url);
+  if (!clean) return false;
+  if (
+    /artist-default|\/_i\/|default[-_]|placeholder|silhouette|no[-_]?image|musics_logo|avatar|blank|50x50|100x100|150x150|\.svg(?:\?|$)/i.test(
+      clean
+    )
+  ) {
+    return false;
+  }
+  // Reject song/album/playlist covers: Saavn artist portraits live under /artists/, and mzstatic only returns album covers
+  if (/saavncdn\.com|jiosaavn\.com/i.test(clean) && !/\/artists\//i.test(clean)) {
+    return false;
+  }
+  if (/mzstatic\.com/i.test(clean)) {
+    return false;
+  }
+  if (IMAGE_QUALITY_VERDICT_CACHE.get(clean) === 'bad') {
+    return false;
+  }
+  return true;
+}
+
+function isHighQualityLoadedImage(imgEl) {
+  if (!imgEl) return false;
+  const w = Number(imgEl.naturalWidth || 0);
+  const h = Number(imgEl.naturalHeight || 0);
+  if (w < IMAGE_QUALITY_MIN_PX || h < IMAGE_QUALITY_MIN_PX) return false;
+  const ratio = w / h;
+  if (!Number.isFinite(ratio) || ratio < 0.45 || ratio > 2.2) return false;
+  return true;
+}
+
+function probeAndPreloadImageUrl(url) {
+  const clean = toHighResImageUrl(url);
+  if (!clean || typeof window === 'undefined') return Promise.resolve('bad');
+  const existing = IMAGE_QUALITY_VERDICT_CACHE.get(clean);
+  if (existing === 'good' || existing === 'bad') {
+    return Promise.resolve(existing);
+  }
+  if (IMAGE_PROBE_PROMISES.has(clean)) {
+    return IMAGE_PROBE_PROMISES.get(clean);
+  }
+  IMAGE_QUALITY_VERDICT_CACHE.set(clean, 'pending');
+  const promise = new Promise((resolve) => {
+    const finishBad = () => {
+      IMAGE_QUALITY_VERDICT_CACHE.set(clean, 'bad');
+      for (const [k, v] of HERO_BACKDROP_SESSION_CACHE.entries()) {
+        if (v?.image === clean) HERO_BACKDROP_SESSION_CACHE.delete(k);
+      }
+      IMAGE_PROBE_PROMISES.delete(clean);
+      resolve('bad');
+    };
+    const probe = new window.Image();
+    probe.decoding = 'sync';
+    probe.referrerPolicy = 'no-referrer';
+    probe.onload = () => {
+      const finalize = () => {
+        const ok = isHighQualityLoadedImage(probe);
+        if (ok) {
+          PRELOADED_IMG_ELEMENTS.set(clean, probe);
+          IMAGE_QUALITY_VERDICT_CACHE.set(clean, 'good');
+          IMAGE_PROBE_PROMISES.delete(clean);
+          resolve('good');
+        } else {
+          finishBad();
+        }
+      };
+      if (typeof probe.decode === 'function') {
+        probe.decode().then(finalize, finalize);
+      } else {
+        finalize();
+      }
+    };
+    probe.onerror = finishBad;
+    probe.src = clean;
+  });
+  IMAGE_PROBE_PROMISES.set(clean, promise);
+  return promise;
+}
+
 export default function DailyMixCarousel({
   selectedLang = 'hindi',
   selectedLangLabel = 'Indian',
@@ -54,13 +201,16 @@ export default function DailyMixCarousel({
   recentlyPlayed = [],
   recommendedForYou = [],
   followedArtists = [],
+  popularArtists = [],
   userProfile = null,
   artworkSource = 'jiosaavn',
 }) {
   const router = useRouter();
   const { currentTrack, isPlaying, playAlbumOrPlaylist, playSong, togglePlayPause } = useMusicPlayer();
 
-  const [trackIndex, setTrackIndex] = useState(1);
+  const [trackIndex, setTrackIndex] = useState(
+    () => HERO_ACTIVE_SLIDE_MEM.get(selectedLang) ?? 1
+  );
   const [animateTransition, setAnimateTransition] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
   const [dragOffsetPx, setDragOffsetPx] = useState(0);
@@ -68,13 +218,19 @@ export default function DailyMixCarousel({
   const [loadingCardId, setLoadingCardId] = useState('');
 
   const [mounted, setMounted] = useState(false);
+  const [qualityTick, setQualityTick] = useState(0);
   const [queueModalCard, setQueueModalCard] = useState(null);
   const [queueModalTracks, setQueueModalTracks] = useState([]);
   const [queueModalLoading, setQueueModalLoading] = useState(false);
   const modalQueueCacheRef = useRef(new Map());
+  const mountedRef = useRef(false);
 
   useEffect(() => {
     setMounted(true);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const pointerRef = useRef({
@@ -100,7 +256,7 @@ export default function DailyMixCarousel({
     });
   }, [followedArtists, userProfile?.selectedArtists]);
 
-  const cards = useMemo(() => {
+  const rawCards = useMemo(() => {
     const artistNames = userArtists.map((a) => a.name).filter(Boolean);
     const artistSet = new Set(artistNames.map((n) => n.toLowerCase()));
 
@@ -261,23 +417,28 @@ export default function DailyMixCarousel({
 
     return [
       {
-        id: 'daily-top-20',
-        badge: 'Your Daily Mix',
-        title: `Top 20 ${selectedLangLabel} Hits`,
-        subtitle: `Trending across ${selectedLangLabel.toLowerCase()} music today.`,
-        tracks: card1Tracks,
-        cardGradient: 'from-[#123828] via-[#0e2a1e] to-[#0a1d15] border-[#1ed760]/25',
-        badgeClass: 'bg-[#1ed760]/15 text-[#1ed760]',
-        buttonClass: 'bg-[#1ed760] hover:bg-[#1fdf64] text-black',
-        shuffleClass: 'hover:text-[#1ed760]',
-        dotActiveClass: 'bg-[#1ed760]',
-        secondaryHref: '/musics/library',
-        secondaryLabel: 'Library',
+        id: 'recent-artists-session',
+        badge: 'Heavy Rotation',
+        title: banner7Title,
+        titleArtistNames: [topRecArt1, topRecArt2].filter(Boolean),
+        subtitle: 'Non-stop mix of artists you played most in recent sessions.',
+        tracks: banner7Tracks,
+        seedSong: banner7Seeds[0] || anchorSong1,
+        mixLanguage: recentPrimaryLang,
+        forceAlgoFill: true,
+        cardGradient: 'from-[#112d4a] via-[#0b1f33] to-[#06121f] border-cyan-400/25',
+        badgeClass: 'bg-cyan-400/15 text-cyan-300',
+        buttonClass: 'bg-cyan-400 hover:bg-cyan-300 text-black',
+        shuffleClass: 'hover:text-cyan-300',
+        dotActiveClass: 'bg-cyan-400',
+        secondaryHref: '/musics/library?tab=artists',
+        secondaryLabel: 'Artists',
       },
       {
         id: 'artist-taste-mix',
         badge: 'For Your Taste',
         title: card2Title,
+        titleArtistNames: artistNames.slice(0, 2),
         subtitle: artistNames.length
           ? 'Curated from your selected & followed artists.'
           : 'Algorithmic queue tailored to your recent plays.',
@@ -356,21 +517,18 @@ export default function DailyMixCarousel({
         secondaryLabel: 'Track Info',
       },
       {
-        id: 'recent-artists-session',
-        badge: 'Heavy Rotation',
-        title: banner7Title,
-        subtitle: 'Non-stop mix of artists you played most in recent sessions.',
-        tracks: banner7Tracks,
-        seedSong: banner7Seeds[0] || anchorSong1,
-        mixLanguage: recentPrimaryLang,
-        forceAlgoFill: true,
-        cardGradient: 'from-[#112d4a] via-[#0b1f33] to-[#06121f] border-cyan-400/25',
-        badgeClass: 'bg-cyan-400/15 text-cyan-300',
-        buttonClass: 'bg-cyan-400 hover:bg-cyan-300 text-black',
-        shuffleClass: 'hover:text-cyan-300',
-        dotActiveClass: 'bg-cyan-400',
-        secondaryHref: '/musics/library?tab=artists',
-        secondaryLabel: 'Artists',
+        id: 'daily-top-20',
+        badge: 'Your Daily Mix',
+        title: `Top 20 ${selectedLangLabel} Hits`,
+        subtitle: `Trending across ${selectedLangLabel.toLowerCase()} music today.`,
+        tracks: card1Tracks,
+        cardGradient: 'from-[#123828] via-[#0e2a1e] to-[#0a1d15] border-[#1ed760]/25',
+        badgeClass: 'bg-[#1ed760]/15 text-[#1ed760]',
+        buttonClass: 'bg-[#1ed760] hover:bg-[#1fdf64] text-black',
+        shuffleClass: 'hover:text-[#1ed760]',
+        dotActiveClass: 'bg-[#1ed760]',
+        secondaryHref: '/musics/library',
+        secondaryLabel: 'Library',
       },
       {
         id: 'recent-secondary-vibe',
@@ -417,6 +575,339 @@ export default function DailyMixCarousel({
     selectedLang,
     selectedLangLabel,
   ]);
+
+  // Attach verified popular artist portraits strictly from the 24-artist hero whitelist
+  // (matching named artists on "For Your Taste" & "Heavy Rotation", evicting other cards if needed, locked until page refresh)
+  const cards = useMemo(() => {
+    const popularPool = [];
+    const artistDirectory = new Map(); // canonical whitelist key -> { id, key, name, image }
+
+    const registerArtist = (art) => {
+      const rawName = String(art?.name || '').trim();
+      const canonicalKey = normalizeHeroArtistKey(rawName);
+      if (!canonicalKey) return;
+      const img = toHighResImageUrl(art?.image || '');
+      if (!isUsableArtistPhoto(img)) return;
+      const entry = { id: String(art?.id || canonicalKey), key: canonicalKey, name: rawName, image: img };
+      if (!artistDirectory.has(canonicalKey)) {
+        artistDirectory.set(canonicalKey, entry);
+        popularPool.push(entry);
+      }
+    };
+
+    for (const art of Array.isArray(popularArtists) ? popularArtists : []) {
+      registerArtist(art);
+    }
+    for (const art of HERO_EXTRA_ARTISTS_MEM.values()) {
+      registerArtist(art);
+    }
+    for (const art of userArtists) {
+      registerArtist(art);
+    }
+    for (const s of [...recentlyPlayed, ...favorites, ...recommendedForYou, ...trendingSongs, ...mostPlayedWeekly]) {
+      for (const a of Array.isArray(s?.artists) ? s.artists : []) {
+        registerArtist(a);
+      }
+    }
+
+    const assignedByCardId = new Map();
+    const usedByCanonKey = new Map(); // canonicalKey -> card.id
+
+    // Seed valid non-conflicting session locks first (evict any URL not in whitelist or failed quality check)
+    for (const card of rawCards) {
+      const locked = HERO_BACKDROP_SESSION_CACHE.get(`${selectedLang}::${card.id}`);
+      if (!locked?.image || !locked?.artistName) continue;
+      const lockedKey = normalizeHeroArtistKey(locked.artistName);
+      if (!lockedKey || !isUsableArtistPhoto(locked.image)) {
+        HERO_BACKDROP_SESSION_CACHE.delete(`${selectedLang}::${card.id}`);
+        continue;
+      }
+      if (Array.isArray(card.titleArtistNames) && card.titleArtistNames.length > 0) {
+        const titleKeys = card.titleArtistNames.map(normalizeHeroArtistKey).filter(Boolean);
+        if (titleKeys.length > 0 && !titleKeys.includes(lockedKey)) {
+          continue;
+        }
+      }
+      if (!usedByCanonKey.has(lockedKey)) {
+        assignedByCardId.set(card.id, { key: lockedKey, image: locked.image, name: locked.artistName });
+        usedByCanonKey.set(lockedKey, card.id);
+      }
+    }
+
+    // Pass 1: Assign priority named-artist banners ("Heavy Rotation" & "For Your Taste")
+    const priorityCards = rawCards.filter(
+      (c) => Array.isArray(c.titleArtistNames) && c.titleArtistNames.length > 0
+    );
+    const priorityIdSet = new Set(priorityCards.map((c) => c.id));
+
+    for (const card of priorityCards) {
+      const titleKeys = card.titleArtistNames.map(normalizeHeroArtistKey).filter(Boolean);
+      const existing = assignedByCardId.get(card.id);
+      if (existing && (titleKeys.length === 0 || titleKeys.includes(existing.key))) {
+        continue;
+      }
+
+      const candidates = titleKeys.map((k) => artistDirectory.get(k)).filter(Boolean);
+      if (candidates.length === 0) continue;
+
+      // Prefer a named whitelisted artist NOT already displayed on another card
+      let picked = candidates.find((cand) => {
+        const holderId = usedByCanonKey.get(cand.key);
+        return !holderId || holderId === card.id;
+      });
+
+      // If all named artists are already used by other cards, evict a non-priority card so this banner gets its artist
+      if (!picked) {
+        const evictableCand =
+          candidates.find((cand) => {
+            const holderId = usedByCanonKey.get(cand.key);
+            return holderId && !priorityIdSet.has(holderId);
+          }) || candidates[0];
+
+        const prevHolderId = usedByCanonKey.get(evictableCand.key);
+        if (prevHolderId && prevHolderId !== card.id) {
+          assignedByCardId.delete(prevHolderId);
+          HERO_BACKDROP_SESSION_CACHE.delete(`${selectedLang}::${prevHolderId}`);
+        }
+        picked = evictableCand;
+      }
+
+      if (picked) {
+        assignedByCardId.set(card.id, { key: picked.key, image: picked.image, name: picked.name });
+        usedByCanonKey.set(picked.key, card.id);
+        HERO_BACKDROP_SESSION_CACHE.set(`${selectedLang}::${card.id}`, {
+          image: picked.image,
+          artistName: picked.name,
+        });
+      }
+    }
+
+    // Pass 2: Assign remaining cards from whitelisted artists without colliding
+    let poolCursor = 0;
+    for (let idx = 0; idx < rawCards.length; idx += 1) {
+      const card = rawCards[idx];
+      if (assignedByCardId.has(card.id)) continue;
+
+      let chosenArtist = null;
+
+      // Match a whitelisted artist featured inside this mix first
+      const trackCandidates = [
+        card.seedSong,
+        ...(Array.isArray(card.tracks) ? card.tracks.slice(0, 10) : []),
+      ].filter(Boolean);
+      for (const tr of trackCandidates) {
+        const trArtists =
+          Array.isArray(tr.artists) && tr.artists.length > 0
+            ? tr.artists.map((a) => a?.name).filter(Boolean)
+            : String(tr.primaryArtistsText || '')
+                .split(',')
+                .map((n) => n.trim())
+                .filter(Boolean);
+        for (const aName of trArtists) {
+          const canonKey = normalizeHeroArtistKey(aName);
+          const match = canonKey ? artistDirectory.get(canonKey) : null;
+          if (match && !usedByCanonKey.has(match.key)) {
+            chosenArtist = match;
+            break;
+          }
+        }
+        if (chosenArtist) break;
+      }
+
+      // Otherwise rotate through popularPool (whitelisted artists) for a unique prominent portrait
+      if (!chosenArtist && popularPool.length > 0) {
+        for (let step = 0; step < popularPool.length; step += 1) {
+          const cand = popularPool[(poolCursor + step) % popularPool.length];
+          if (!usedByCanonKey.has(cand.key)) {
+            chosenArtist = cand;
+            poolCursor = (poolCursor + step + 1) % popularPool.length;
+            break;
+          }
+        }
+        if (!chosenArtist) {
+          chosenArtist = popularPool[idx % popularPool.length];
+        }
+      }
+
+      if (chosenArtist) {
+        assignedByCardId.set(card.id, {
+          key: chosenArtist.key,
+          image: chosenArtist.image,
+          name: chosenArtist.name,
+        });
+        usedByCanonKey.set(chosenArtist.key, card.id);
+        HERO_BACKDROP_SESSION_CACHE.set(`${selectedLang}::${card.id}`, {
+          image: chosenArtist.image,
+          artistName: chosenArtist.name,
+        });
+      }
+    }
+
+    return rawCards.map((card) => {
+      const assigned = assignedByCardId.get(card.id);
+      return {
+        ...card,
+        backdropImage: assigned?.image || '',
+        backdropArtistName: assigned?.name || '',
+      };
+    });
+  }, [
+    rawCards,
+    popularArtists,
+    userArtists,
+    selectedLang,
+    recentlyPlayed,
+    favorites,
+    recommendedForYou,
+    trendingSongs,
+    mostPlayedWeekly,
+    qualityTick,
+  ]);
+
+  // Fetch portraits for any whitelisted artists missing from initial popularArtists (without truncating or dropping updates on re-render)
+  useEffect(() => {
+    const existingKeys = new Set();
+    for (const art of [
+      ...(Array.isArray(popularArtists) ? popularArtists : []),
+      ...HERO_EXTRA_ARTISTS_MEM.values(),
+      ...userArtists,
+    ]) {
+      const k = normalizeHeroArtistKey(art?.name);
+      if (k && isUsableArtistPhoto(art?.image)) existingKeys.add(k);
+    }
+
+    const needed = [];
+    const seenNeeded = new Set();
+    const queueArtist = (k, queryName) => {
+      if (!k || seenNeeded.has(k) || existingKeys.has(k) || HERO_EXTRA_FETCHED_NAMES.has(k)) return;
+      seenNeeded.add(k);
+      needed.push({ key: k, queryName });
+    };
+
+    // Prioritize whitelisted artists named in priority banners first
+    for (const card of rawCards) {
+      for (const n of card.titleArtistNames || []) {
+        queueArtist(normalizeHeroArtistKey(n), n);
+      }
+    }
+    // Also populate all remaining whitelisted artists so every banner slide has a crisp portrait immediately
+    for (const entry of HERO_ARTIST_WHITELIST) {
+      queueArtist(entry.key, entry.aliases[0]);
+    }
+
+    if (needed.length === 0) return undefined;
+
+    (async () => {
+      for (let i = 0; i < needed.length; i += 8) {
+        const chunk = needed.slice(i, i + 8);
+        const hits = await Promise.all(
+          chunk.map(async ({ key, queryName }) => {
+            HERO_EXTRA_FETCHED_NAMES.add(key);
+            try {
+              const res = await fetch(
+                `/api/music/search?q=${encodeURIComponent(queryName)}&type=artist&limit=3`
+              );
+              if (!res.ok) {
+                HERO_EXTRA_FETCHED_NAMES.delete(key);
+                return false;
+              }
+              const data = await res.json();
+              const list = Array.isArray(data?.artists) ? data.artists : [];
+              const match = list.find(
+                (a) => normalizeHeroArtistKey(a?.name) === key && isUsableArtistPhoto(a?.image)
+              );
+              if (match) {
+                const hiRes = toHighResImageUrl(match.image);
+                HERO_EXTRA_ARTISTS_MEM.set(key, {
+                  id: String(match.id || key),
+                  name: match.name,
+                  image: hiRes,
+                });
+                probeAndPreloadImageUrl(hiRes).then(() => {
+                  if (mountedRef.current) setQualityTick((t) => t + 1);
+                });
+                return true;
+              }
+            } catch {
+              HERO_EXTRA_FETCHED_NAMES.delete(key);
+            }
+            return false;
+          })
+        );
+        if (mountedRef.current && hits.some(Boolean)) {
+          setQualityTick((t) => t + 1);
+        }
+      }
+    })();
+
+    return undefined;
+  }, [rawCards, popularArtists, userArtists]);
+
+  const markBackdropBad = useCallback(
+    (cardId, badUrl) => {
+      const cleanUrl = toHighResImageUrl(badUrl);
+      if (!cleanUrl) return;
+      const prevVerdict = IMAGE_QUALITY_VERDICT_CACHE.get(cleanUrl);
+      IMAGE_QUALITY_VERDICT_CACHE.set(cleanUrl, 'bad');
+      if (cardId) {
+        HERO_BACKDROP_SESSION_CACHE.delete(`${selectedLang}::${cardId}`);
+      }
+      if (prevVerdict !== 'bad' && mountedRef.current) {
+        setQualityTick((t) => t + 1);
+      }
+    },
+    [selectedLang]
+  );
+
+  const handleBackdropLoad = useCallback(
+    (cardId, url, imgEl) => {
+      const cleanUrl = toHighResImageUrl(url);
+      if (!cleanUrl) return;
+      if (!isHighQualityLoadedImage(imgEl)) {
+        markBackdropBad(cardId, cleanUrl);
+        return;
+      }
+      if (IMAGE_QUALITY_VERDICT_CACHE.get(cleanUrl) !== 'good') {
+        IMAGE_QUALITY_VERDICT_CACHE.set(cleanUrl, 'good');
+        if (mountedRef.current) {
+          setQualityTick((t) => t + 1);
+        }
+      }
+    },
+    [markBackdropBad]
+  );
+
+  // Preload & verify ALL slide backdrop images + available hero portraits immediately on page open
+  // (never aborts verdict caching if cards re-render mid-flight, so auto-scroll always finds cached images)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const urlsToPreload = new Set();
+
+    for (const card of cards) {
+      if (card.backdropImage) urlsToPreload.add(card.backdropImage);
+    }
+    for (const art of [...(Array.isArray(popularArtists) ? popularArtists : []), ...HERO_EXTRA_ARTISTS_MEM.values()]) {
+      if (normalizeHeroArtistKey(art?.name) && isUsableArtistPhoto(art?.image)) {
+        urlsToPreload.add(toHighResImageUrl(art.image));
+      }
+    }
+
+    for (const url of urlsToPreload) {
+      const verdict = IMAGE_QUALITY_VERDICT_CACHE.get(url);
+      if (verdict === 'good' || verdict === 'bad') continue;
+      probeAndPreloadImageUrl(url).then(() => {
+        if (mountedRef.current) {
+          setQualityTick((t) => t + 1);
+        }
+      });
+    }
+
+    return undefined;
+  }, [cards, popularArtists]);
+
+  useEffect(() => {
+    HERO_ACTIVE_SLIDE_MEM.set(selectedLang, trackIndex);
+  }, [selectedLang, trackIndex]);
 
   const cardCount = cards.length;
   const extendedCards = useMemo(() => {
@@ -677,9 +1168,9 @@ export default function DailyMixCarousel({
   };
 
   return (
-    <div className="space-y-3">
+    <div className="relative w-full">
       <div
-        className="relative overflow-hidden rounded-2xl touch-pan-y select-none"
+        className="relative overflow-hidden w-full touch-pan-y select-none"
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => {
           setIsHovered(false);
@@ -721,6 +1212,9 @@ export default function DailyMixCarousel({
         >
           {extendedCards.map((card, i) => {
             const isBusy = loadingCardId === card.id;
+            const isVerifiedGoodImage =
+              Boolean(card.backdropImage) &&
+              IMAGE_QUALITY_VERDICT_CACHE.get(card.backdropImage) === 'good';
 
             return (
               <div key={`${card.id}-slot-${i}`} className="w-full shrink-0 flex">
@@ -738,76 +1232,216 @@ export default function DailyMixCarousel({
                       openMixDetailsPage(card);
                     }
                   }}
-                  className={`relative w-full h-[188px] sm:h-[150px] rounded-2xl bg-gradient-to-br ${card.cardGradient} border p-4 sm:px-5 sm:py-4 shadow-xl flex flex-col justify-between gap-1.5 cursor-pointer`}
+                  className="relative w-full h-[74svh] min-h-[420px] max-h-[600px] sm:h-[calc(100vh-44px)] sm:min-h-[540px] sm:max-h-none overflow-hidden bg-[#121212] cursor-pointer group"
                 >
-                  {/* Top Row: Tag Badge Left + Queue List Icon Right */}
-                  <div className="flex items-center justify-between gap-3">
-                    <span
-                      className={`inline-block px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider ${card.badgeClass}`}
-                    >
-                      {card.badge}
-                    </span>
+                  {/* Ambient Greenish Atmospheric Base */}
+                  <div
+                    aria-hidden="true"
+                    className="hidden sm:block absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        'radial-gradient(ellipse 68% 82% at 22% 38%, rgba(20, 66, 43, 0.72) 0%, rgba(14, 34, 24, 0.42) 48%, #121212 100%)',
+                    }}
+                  />
 
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onTouchStart={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setQueueModalCard(card);
+                  {/* DESKTOP BACKDROP: Right-Shifted Seamless Masked Artist Portrait (Zero Left Seam) */}
+                  {card.backdropImage && (
+                    <div
+                      aria-hidden="true"
+                      className={`hidden sm:block absolute inset-y-0 right-0 w-[62%] lg:w-[56%] h-full overflow-hidden pointer-events-none transition-opacity duration-300 ${
+                        isVerifiedGoodImage ? 'opacity-100' : 'opacity-0'
+                      }`}
+                      style={{
+                        WebkitMaskImage:
+                          'linear-gradient(90deg, transparent 0%, transparent 14%, rgba(0,0,0,0.35) 36%, rgba(0,0,0,0.88) 58%, #000 76%), linear-gradient(180deg, #000 0%, #000 66%, transparent 100%)',
+                        WebkitMaskComposite: 'destination-in',
+                        maskImage:
+                          'linear-gradient(90deg, transparent 0%, transparent 14%, rgba(0,0,0,0.35) 36%, rgba(0,0,0,0.88) 58%, #000 76%), linear-gradient(180deg, #000 0%, #000 66%, transparent 100%)',
+                        maskComposite: 'intersect',
                       }}
-                      className={`p-1.5 -mr-1 -mt-1 rounded-full text-neutral-200 ${card.shuffleClass} hover:bg-white/10 transition cursor-pointer shrink-0`}
-                      title={`View ${card.title} queue`}
-                      aria-label={`View ${card.title} queue`}
                     >
-                      <ListMusic size={19} />
-                    </button>
-                  </div>
+                      <img
+                        ref={(el) => {
+                          if (el && el.complete && el.naturalWidth > 0 && !isVerifiedGoodImage) {
+                            queueMicrotask(() => {
+                              handleBackdropLoad(card.id, card.backdropImage, el);
+                            });
+                          }
+                        }}
+                        src={card.backdropImage}
+                        alt={card.backdropArtistName || card.title}
+                        loading="eager"
+                        decoding="sync"
+                        referrerPolicy="no-referrer"
+                        onLoad={(e) => handleBackdropLoad(card.id, card.backdropImage, e.currentTarget)}
+                        onError={() => markBackdropBad(card.id, card.backdropImage)}
+                        className="w-full h-full object-cover object-[62%_20%] select-none transition-transform duration-700 group-hover:scale-[1.02]"
+                      />
+                    </div>
+                  )}
 
-                  {/* Bottom Block: Full-Width Main Title tightly paired with 2-line Description + Right Buttons */}
-                  <div className="space-y-1">
-                    <h2 className="w-full text-xl sm:text-2xl lg:text-[26px] font-black tracking-tight text-white leading-tight truncate">
-                      {card.title}
-                    </h2>
+                  {/* Deep Left Vignette + Green Tint Blend Extended Toward Right */}
+                  <div
+                    aria-hidden="true"
+                    className="hidden sm:block absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        'linear-gradient(90deg, rgba(11, 22, 16, 0.96) 0%, rgba(12, 24, 17, 0.90) 34%, rgba(13, 28, 20, 0.72) 48%, rgba(14, 30, 21, 0.28) 64%, transparent 82%), linear-gradient(180deg, rgba(10, 18, 13, 0.34) 0%, transparent 28%, transparent 62%, #121212 100%)',
+                    }}
+                  />
 
-                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-4">
-                      <p className="text-xs sm:text-sm text-neutral-300 line-clamp-2 leading-snug min-w-0 flex-1">
+                  {/* MOBILE BACKDROP: Full-Bleed Top-Framed Artist Portrait Masked into #121212 */}
+                  {card.backdropImage && (
+                    <div
+                      aria-hidden="true"
+                      className={`sm:hidden absolute inset-0 w-full h-full overflow-hidden pointer-events-none transition-opacity duration-300 ${
+                        isVerifiedGoodImage ? 'opacity-100' : 'opacity-0'
+                      }`}
+                      style={{
+                        WebkitMaskImage:
+                          'linear-gradient(180deg, #000 0%, #000 54%, rgba(0,0,0,0.55) 78%, transparent 100%)',
+                        maskImage:
+                          'linear-gradient(180deg, #000 0%, #000 54%, rgba(0,0,0,0.55) 78%, transparent 100%)',
+                      }}
+                    >
+                      <img
+                        ref={(el) => {
+                          if (el && el.complete && el.naturalWidth > 0 && !isVerifiedGoodImage) {
+                            queueMicrotask(() => {
+                              handleBackdropLoad(card.id, card.backdropImage, el);
+                            });
+                          }
+                        }}
+                        src={card.backdropImage}
+                        alt={card.backdropArtistName || card.title}
+                        loading="eager"
+                        decoding="sync"
+                        referrerPolicy="no-referrer"
+                        onLoad={(e) => handleBackdropLoad(card.id, card.backdropImage, e.currentTarget)}
+                        onError={() => markBackdropBad(card.id, card.backdropImage)}
+                        className="w-full h-full object-cover object-[center_16%] select-none"
+                      />
+                    </div>
+                  )}
+                  <div
+                    aria-hidden="true"
+                    className="sm:hidden absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        'linear-gradient(180deg, rgba(10, 20, 14, 0.25) 0%, rgba(10, 20, 14, 0.08) 38%, rgba(12, 24, 17, 0.72) 68%, #121212 100%), radial-gradient(circle at top left, rgba(30, 215, 96, 0.16), transparent 55%)',
+                    }}
+                  />
+
+                  {/* DESKTOP FOREGROUND CONTENT (Aligned with max-w-7xl sections below) */}
+                  <div className="hidden sm:flex relative z-10 max-w-7xl mx-auto px-6 lg:px-8 h-full items-center sm:pt-6">
+                    <div className="max-w-xl">
+                      <span className="text-[11px] sm:text-xs font-black uppercase tracking-[0.14em] text-[#1ed760]">
+                        {card.badge}
+                      </span>
+
+                      <h2 className="text-4xl md:text-5xl lg:text-[54px] font-black tracking-tight text-white leading-[1.06] mt-2 line-clamp-2 drop-shadow-sm">
+                        {card.title}
+                      </h2>
+
+                      <p className="text-sm md:text-base text-neutral-200/90 mt-3 line-clamp-2 leading-relaxed max-w-lg">
                         {card.subtitle}
                       </p>
 
-                      <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handlePlayCard(card)}
-                            className={`px-4 sm:px-5 py-2 rounded-full font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg transition active:scale-95 cursor-pointer disabled:opacity-60 ${card.buttonClass}`}
-                          >
-                            {isBusy ? (
-                              <Loader2 size={15} className="animate-spin" />
-                            ) : (
-                              <Play size={15} fill="currentColor" />
-                            )}
-                            <span>Play Mix</span>
-                          </button>
+                      <div className="mt-6 flex items-center gap-3">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handlePlayCard(card)}
+                          className="px-7 py-3 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black font-black text-sm flex items-center gap-2 shadow-lg transition active:scale-95 cursor-pointer disabled:opacity-60"
+                        >
+                          {isBusy ? (
+                            <Loader2 size={17} className="animate-spin" />
+                          ) : (
+                            <Play size={17} fill="currentColor" />
+                          )}
+                          <span>Play</span>
+                        </button>
 
-                          <Link
-                            href={card.secondaryHref}
-                            className="px-3.5 sm:px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-xs sm:text-sm transition"
-                          >
-                            {card.secondaryLabel}
-                          </Link>
-                        </div>
+                        <Link
+                          href={card.secondaryHref}
+                          className="px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-xs md:text-sm backdrop-blur-sm transition"
+                        >
+                          {card.secondaryLabel}
+                        </Link>
 
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => handlePlayCard(card, { shuffleStart: true })}
-                          className={`p-2 rounded-full text-neutral-200 ${card.shuffleClass} hover:bg-white/10 transition cursor-pointer disabled:opacity-60`}
+                          className="p-2.5 text-neutral-200 hover:text-[#1ed760] transition cursor-pointer disabled:opacity-60"
                           title={`Shuffle ${card.title}`}
                           aria-label={`Shuffle ${card.title}`}
                         >
                           <Shuffle size={18} />
+                        </button>
+
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onTouchStart={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setQueueModalCard(card);
+                          }}
+                          className="p-2.5 text-neutral-200 hover:text-[#1ed760] transition cursor-pointer"
+                          title={`View ${card.title} queue`}
+                          aria-label={`View ${card.title} queue`}
+                        >
+                          <ListMusic size={19} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* MOBILE FOREGROUND CONTENT (Queue Icon Above Play Button in Column on Right) */}
+                  <div className="sm:hidden relative z-10 h-full flex flex-col justify-end px-4 pb-8">
+                    <div className="flex items-end justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[11px] font-black uppercase tracking-[0.12em] text-[#1ed760] block">
+                          {card.badge}
+                        </span>
+                        <h2 className="text-[26px] font-black tracking-tight text-white leading-tight mt-0.5 line-clamp-2 drop-shadow-sm">
+                          {card.title}
+                        </h2>
+                        <p className="text-xs text-neutral-200/90 line-clamp-2 leading-snug mt-1.5">
+                          {card.subtitle}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col items-center gap-2.5 shrink-0">
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onTouchStart={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setQueueModalCard(card);
+                          }}
+                          className="w-11 h-11 rounded-full bg-black/45 hover:bg-black/65 border border-white/25 text-white hover:text-[#1ed760] backdrop-blur-md flex items-center justify-center shadow-lg transition active:scale-95 cursor-pointer shrink-0"
+                          title={`View ${card.title} queue`}
+                          aria-label={`View ${card.title} queue`}
+                        >
+                          <ListMusic size={19} />
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handlePlayCard(card)}
+                          className="w-12 h-12 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black flex items-center justify-center shadow-xl transition active:scale-95 cursor-pointer disabled:opacity-60 shrink-0"
+                          title={`Play ${card.title}`}
+                          aria-label={`Play ${card.title}`}
+                        >
+                          {isBusy ? (
+                            <Loader2 size={20} className="animate-spin" />
+                          ) : (
+                            <Play size={20} fill="currentColor" className="ml-0.5" />
+                          )}
                         </button>
                       </div>
                     </div>
@@ -817,29 +1451,67 @@ export default function DailyMixCarousel({
             );
           })}
         </div>
-      </div>
 
-      {/* Subtle Slide Indicator Dots */}
-      {cardCount > 1 && (
-        <div className="flex items-center justify-center gap-1.5" role="tablist" aria-label="Daily mix slides">
-          {cards.map((c, idx) => {
-            const isActive = idx === activeDotIndex;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                aria-label={`Show ${c.title}`}
-                onClick={() => goToSlide(idx)}
-                className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                  isActive ? `w-6 ${c.dotActiveClass}` : 'w-1.5 bg-white/25 hover:bg-white/45'
-                }`}
-              />
-            );
-          })}
-        </div>
-      )}
+        {/* Desktop Left/Right Hero Slide Navigation Chevrons */}
+        {cardCount > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setAnimateTransition(true);
+                setTrackIndex((prev) => Math.max(0, prev - 1));
+              }}
+              className={`hidden sm:flex items-center justify-center absolute left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/50 hover:bg-black/80 text-white transition-opacity duration-200 cursor-pointer ${
+                isHovered ? 'opacity-100' : 'opacity-0'
+              }`}
+              aria-label="Previous hero banner"
+            >
+              <ChevronLeft size={20} />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setAnimateTransition(true);
+                setTrackIndex((prev) => Math.min(cardCount + 1, prev + 1));
+              }}
+              className={`hidden sm:flex items-center justify-center absolute right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/50 hover:bg-black/80 text-white transition-opacity duration-200 cursor-pointer ${
+                isHovered ? 'opacity-100' : 'opacity-0'
+              }`}
+              aria-label="Next hero banner"
+            >
+              <ChevronRight size={20} />
+            </button>
+          </>
+        )}
+
+        {/* Subtle Slide Indicator Dots Embedded Inside Hero Bottom Fade */}
+        {cardCount > 1 && (
+          <div
+            className="absolute bottom-2.5 sm:bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center justify-center gap-1.5"
+            role="tablist"
+            aria-label="Daily mix slides"
+          >
+            {cards.map((c, idx) => {
+              const isActive = idx === activeDotIndex;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={`Show ${c.title}`}
+                  onClick={() => goToSlide(idx)}
+                  className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                    isActive ? `w-6 ${c.dotActiveClass}` : 'w-1.5 bg-white/30 hover:bg-white/55'
+                  }`}
+                />
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Mix Queue Songs Modal (lazy-loaded after modal opens) */}
       {mounted &&

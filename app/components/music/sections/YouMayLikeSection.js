@@ -37,6 +37,7 @@ function readYmlSessionCache(uid, sigKey) {
     }
   } catch {
     // Ignore storage read errors
+    console.log("Error in Session Cache")
   }
   return null;
 }
@@ -69,21 +70,18 @@ function writeYmlSessionCache(uid, sigKey, payload) {
       );
     } catch {
       // Ignore quota errors
+      console.log("Quota Error")
     }
   }
 }
 
 function SongSkeletonCard() {
   return (
-    <div className="w-[158px] sm:w-[180px] shrink-0 rounded-xl bg-[#181818] border border-white/[0.04] p-3 space-y-3">
+    <div className="w-[148px] sm:w-[172px] shrink-0 space-y-2">
       <div className="aspect-square w-full rounded-lg bg-white/10 animate-pulse" />
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <div className="h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
         <div className="h-2.5 w-3/5 rounded bg-white/5 animate-pulse" />
-      </div>
-      <div className="pt-2 border-t border-white/[0.06] flex justify-between">
-        <div className="h-2.5 w-8 rounded bg-white/5 animate-pulse" />
-        <div className="h-2.5 w-10 rounded bg-white/5 animate-pulse" />
       </div>
     </div>
   );
@@ -141,11 +139,12 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
   const sentinelRef = useRef(null);
   const fetchingPageRef = useRef(false);
   const latestSigRef = useRef(sigKey);
+  const activeReqIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
   const scrollRafRef = useRef(null);
+  const [fetchError, setFetchError] = useState(false);
 
-  useEffect(() => {
-    latestSigRef.current = sigKey;
-  }, [sigKey]);
+  latestSigRef.current = sigKey;
 
   const recentBlocked = useMemo(() => {
     const recent75 = (Array.isArray(recentlyPlayed) ? recentlyPlayed : []).slice(0, 75);
@@ -158,17 +157,34 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
 
   const fetchPage = useCallback(
     async (targetPage, existingSongs = []) => {
-      if (!uid || fetchingPageRef.current) return;
+      if (!uid) return;
+      if (targetPage === 1) {
+        if (abortControllerRef.current) {
+          try {
+            abortControllerRef.current.abort();
+          } catch {}
+        }
+      } else if (fetchingPageRef.current) {
+        return;
+      }
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const reqId = ++activeReqIdRef.current;
       fetchingPageRef.current = true;
       const requestSig = sigKey;
+      setFetchError(false);
 
       if (targetPage === 1) setLoadingInitial(true);
       else setLoadingMore(true);
+
+      let retryingNextPage = false;
 
       try {
         const res = await fetch('/api/music/you-may-like', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             artists: combinedArtists,
             language: selectedLang,
@@ -186,7 +202,9 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
           }),
         });
         const data = await res.json();
-        if (latestSigRef.current !== requestSig) return;
+        if (controller.signal.aborted || activeReqIdRef.current !== reqId || latestSigRef.current !== requestSig) {
+          return;
+        }
 
         if (data?.success && Array.isArray(data.songs)) {
           const seen = new Set([
@@ -207,25 +225,40 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
           const merged = [...existingSongs, ...fresh];
           const nextHasMore = Boolean(data.hasMore) && (fresh.length > 0 || targetPage < 3);
 
+          // If page 1 after filtering still ended up empty while more pages exist, step ahead automatically
+          if (merged.length === 0 && nextHasMore && targetPage < 3) {
+            retryingNextPage = true;
+            fetchingPageRef.current = false;
+            fetchPage(targetPage + 1, existingSongs);
+            return;
+          }
+
           setSongs(merged);
           setPage(targetPage);
           setHasMore(nextHasMore);
-          writeYmlSessionCache(uid, requestSig, {
-            songs: merged,
-            page: targetPage,
-            hasMore: nextHasMore,
-          });
+          if (merged.length > 0) {
+            writeYmlSessionCache(uid, requestSig, {
+              songs: merged,
+              page: targetPage,
+              hasMore: nextHasMore,
+            });
+          }
         } else {
           setHasMore(false);
+          if (existingSongs.length === 0) setFetchError(true);
         }
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError' || activeReqIdRef.current !== reqId) return;
         if (targetPage === 1 && existingSongs.length === 0) {
           setHasMore(false);
+          setFetchError(true);
         }
       } finally {
-        fetchingPageRef.current = false;
-        setLoadingInitial(false);
-        setLoadingMore(false);
+        if (!retryingNextPage && activeReqIdRef.current === reqId) {
+          fetchingPageRef.current = false;
+          setLoadingInitial(false);
+          setLoadingMore(false);
+        }
       }
     },
     [uid, sigKey, combinedArtists, selectedLang, artworkSource, recentBlocked]
@@ -250,6 +283,7 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
         setHasMore(Boolean(cached.hasMore));
         setLoadingInitial(false);
         setLoadingMore(false);
+        setFetchError(false);
         if (scrollContainerRef.current && typeof cached.scrollLeft === 'number' && cached.scrollLeft > 0) {
           scrollContainerRef.current.scrollLeft = cached.scrollLeft;
         }
@@ -259,6 +293,7 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
     setSongs([]);
     setPage(0);
     setHasMore(true);
+    setLoadingInitial(true);
     fetchPage(1, []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid, sigKey]);
@@ -295,6 +330,11 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
   useEffect(() => {
     return () => {
       if (scrollRafRef.current) window.cancelAnimationFrame(scrollRafRef.current);
+      if (abortControllerRef.current) {
+        try {
+          abortControllerRef.current.abort();
+        } catch {}
+      }
     };
   }, []);
 
@@ -342,7 +382,26 @@ export default function YouMayLikeSection({ selectedLang = 'hindi' }) {
   }, [songs, recentBlocked]);
 
   if (!loadingInitial && visibleSongs.length === 0) {
-    return null;
+    if (!fetchError) return null;
+    return (
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg sm:text-xl font-black tracking-tight text-white">
+            You may like
+          </h2>
+          <button
+            type="button"
+            onClick={() => fetchPage(1, [])}
+            className="text-xs font-bold text-[#1ed760] hover:underline cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+        <p className="text-xs text-neutral-400 py-2">
+          Could not load recommendations right now. Tap Retry to refresh.
+        </p>
+      </section>
+    );
   }
 
   return (
