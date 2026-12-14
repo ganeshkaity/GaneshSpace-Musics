@@ -280,7 +280,7 @@ export function normalizeSaavnSong(raw) {
     streamUrlsByQuality: byQuality,
     isPreviewOnly: isPreview,
     permaUrl: raw.url || raw.perma_url || '',
-    playCount: Number(raw.playCount || raw.play_count || 0) || undefined,
+    playCount: Number(raw.playCount || raw.play_count || raw.more_info?.play_count || 0) || undefined,
   };
 }
 

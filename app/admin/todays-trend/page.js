@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { RefreshCw } from 'lucide-react';
 import AdminGuard from '../../components/admin/AdminGuard';
 import AdminShell from '../../components/admin/AdminShell';
+import { AdminRowsSkeleton } from '../../components/admin/AdminSkeletons';
 import {
   adminFetch,
   formatAdminDate,
@@ -196,7 +197,7 @@ export default function AdminTodaysTrendPage() {
             Trending Leaderboard ({data?.songs?.length || 0})
           </h2>
           {loading && !data ? (
-            <p className="py-6 text-xs text-neutral-500">Loading trend leaderboard...</p>
+            <AdminRowsSkeleton rows={8} showRank />
           ) : (data?.songs || []).length === 0 ? (
             <p className="py-6 text-xs text-neutral-500">No verified plays for this date and filter.</p>
           ) : (

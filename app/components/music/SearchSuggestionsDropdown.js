@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Disc3, History, ListMusic, Music2, Search, User } from 'lucide-react';
+import { useMusicPlayer } from '../../context/MusicPlayerContext';
 
 const SUGGEST_CACHE = new Map();
 
@@ -112,6 +113,7 @@ export function useSearchAutocomplete({ uid, query, artworkSource = 'jiosaavn', 
                   ? 'Artist'
                   : raw.primaryArtistsText || raw.subtitle || (kind === 'album' ? 'Album' : 'Playlist'),
               image: raw.image || '',
+              songData: kind === 'song' ? raw : null,
             });
           };
 
@@ -172,6 +174,7 @@ export default function SearchSuggestionsDropdown({
   onClose,
 }) {
   const router = useRouter();
+  const { playSong } = useMusicPlayer();
   const cleanQuery = (query || '').trim();
   const hasContent =
     matchingHistory.length > 0 || suggestions.length > 0 || (cleanQuery.length >= 2 && loadingSuggest);
@@ -236,6 +239,39 @@ export default function SearchSuggestionsDropdown({
 
           {suggestions.map((item) => {
             const FallbackIcon = getIcon(item.kind);
+            const isSong = item.kind === 'song' && Boolean(item.songData);
+            if (isSong) {
+              return (
+                <button
+                  key={`sug-${item.kind}-${item.id}`}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    saveUserSearchHistoryItem(uid, item.title);
+                    onClose?.();
+                    playSong(item.songData, null, { useRadioQueue: true });
+                  }}
+                  className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-[#1ed760]/10 transition group text-left cursor-pointer"
+                >
+                  <div className="w-9 h-9 bg-[#1f2421] overflow-hidden shrink-0 flex items-center justify-center border border-white/10 rounded-lg">
+                    {item.image ? (
+                      <img src={item.image} alt={item.title} className="w-full h-full object-cover" />
+                    ) : (
+                      <FallbackIcon size={15} className="text-neutral-400" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-white truncate group-hover:text-[#1ed760] transition-colors">
+                      {item.title}
+                    </p>
+                    <p className="text-[11px] text-neutral-400 truncate">{item.subtitle}</p>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/[0.06] text-neutral-300 shrink-0">
+                    {item.kind}
+                  </span>
+                </button>
+              );
+            }
             return (
               <Link
                 key={`sug-${item.kind}-${item.id}`}

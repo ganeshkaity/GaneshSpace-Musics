@@ -10,7 +10,7 @@ async function handleSend(request) {
       body = await request.json().catch(() => ({}));
     }
     const { searchParams } = new URL(request.url);
-    const language = (body?.language || searchParams.get('language') || 'hindi').toLowerCase();
+    const language = (body?.language || searchParams.get('language') || '').toLowerCase();
     const forceBanner =
       typeof body?.forceBanner === 'boolean'
         ? body.forceBanner

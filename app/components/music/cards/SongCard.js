@@ -16,8 +16,9 @@ import {
   X,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
+import { formatCompactCount } from '../../../lib/music/matchers';
 
-export default function SongCard({ song, queueContext = null }) {
+export default function SongCard({ song, queueContext = null, showPlayCount = false }) {
   const router = useRouter();
   const {
     currentTrack,
@@ -77,7 +78,7 @@ export default function SongCard({ song, queueContext = null }) {
         }}
         className="group relative flex flex-col w-[148px] sm:w-[172px] shrink-0 cursor-pointer select-none"
       >
-        {/* Clean Square Artwork Only (No Overlay Icons, Badges, or Card Container) */}
+        {/* Clean Square Artwork (Optional Top-Right Play Count on Trending Cards) */}
         <div className="relative aspect-square w-full rounded-lg overflow-hidden bg-[#181818] mb-2">
           {song.image ? (
             <img
@@ -90,6 +91,16 @@ export default function SongCard({ song, queueContext = null }) {
             <div className="w-full h-full flex items-center justify-center bg-[#1b1b1b]">
               <Disc3 size={34} className="text-neutral-600" />
             </div>
+          )}
+
+          {showPlayCount && Number(song.playCount) > 0 && (
+            <span
+              className="absolute top-1.5 right-1.5 z-10 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm text-[10px] font-bold text-white tracking-tight leading-none pointer-events-none"
+              title={`${Number(song.playCount).toLocaleString()} plays`}
+            >
+              <Play size={9} fill="currentColor" className="text-[#1ed760] shrink-0" />
+              <span>{formatCompactCount(song.playCount)}</span>
+            </span>
           )}
         </div>
 

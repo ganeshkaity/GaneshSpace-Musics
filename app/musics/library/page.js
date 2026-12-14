@@ -469,6 +469,8 @@ function MusicLibraryContent() {
                         song={song}
                         index={idx}
                         queueContext={filteredModalTracks}
+                        clickToPlay
+                        compactMenu
                         onMoveUp={
                           !activePlaylist.isSmart && !modalTrackQuery && idx > 0
                             ? () => reorderPlaylistTrack(activePlaylist.id, idx, idx - 1)

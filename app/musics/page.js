@@ -154,6 +154,8 @@ function MusicsHomeContent() {
   const [fixedPopularArtists, setFixedPopularArtists] = useState([]);
   const [dailyMixSeedSongs, setDailyMixSeedSongs] = useState([]);
   const [recommendedForYou, setRecommendedForYou] = useState([]);
+  const [aotQuote, setAotQuote] = useState(null);
+  const [aotQuoteLoaded, setAotQuoteLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [langLoading, setLangLoading] = useState(false);
   const [error, setError] = useState('');
@@ -448,6 +450,27 @@ function MusicsHomeContent() {
     fetchHome();
   }, [langReady, fetchHome]);
 
+  useEffect(() => {
+    let active = true;
+    fetch('https://aot-api.vercel.app/quote')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.quote) {
+          setAotQuote({
+            quote: String(d.quote).trim(),
+            author: String(d.author || '').trim(),
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAotQuoteLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const seedTrackId = recentlyPlayed[0]?.id || favorites[0]?.id || '';
 
   useEffect(() => {
@@ -477,7 +500,10 @@ function MusicsHomeContent() {
           setRecommendedForYou(sliced);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAotQuoteLoaded(true);
+      });
     return () => {
       active = false;
     };
@@ -605,6 +631,7 @@ function MusicsHomeContent() {
                 key={`trend-${song.id}-${idx}`}
                 song={song}
                 rank={idx + 1}
+                showPlayCount
                 queueContext={trendingSongs}
               />
             ))
@@ -930,11 +957,49 @@ function MusicsHomeContent() {
             <p>&copy; 2026 GaneshSpace Music. All rights reserved.</p>
             <div className="flex items-center gap-2 text-neutral-400">
               <span className="w-2 h-2 rounded-full bg-[#1ed760]" aria-hidden="true" />
-              <span>Continuous playback &amp; per-account sync active</span>
             </div>
           </div>
         </div>
       </footer>
+
+      {/* Bottom MoeCounter & Random AoT Quote (Container-free, Below Footer) */}
+      <section className="border-t border-white/10 bg-[#0b0e0c] px-4 sm:px-6 lg:px-8 py-8">
+        <div className="max-w-3xl mx-auto flex flex-col items-center text-center gap-5">
+          <div className="flex flex-col items-center gap-2.5">
+            <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#1ed760]/85">
+              Total Visits
+            </span>
+            <img
+              src="https://api.sefinek.net/api/v2/moecounter/@ganeshspace-musics-h8k4m2?length=7&theme=default5-green&pixelated=true"
+              alt="GaneshSpace Music visitor counter"
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+              className="h-9 sm:h-11 w-auto select-none"
+            />
+          </div>
+
+          {!aotQuoteLoaded ? (
+            <div className="max-w-lg w-full pt-2 border-t border-white/10 flex flex-col items-center gap-2">
+              <div className="h-3.5 w-3/4 bg-white/10 animate-pulse" />
+              <div className="h-2.5 w-28 bg-[#1ed760]/25 animate-pulse" />
+            </div>
+          ) : aotQuote ? (
+            <blockquote className="max-w-2xl space-y-2 pt-2 border-t border-white/10 w-full">
+              <p className="text-xs sm:text-sm italic text-neutral-300 leading-relaxed">
+                &ldquo;{aotQuote.quote}&rdquo;
+              </p>
+              {aotQuote.author && (
+                <footer className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#1ed760]">
+                  &mdash; {aotQuote.author}
+                </footer>
+              )}
+            </blockquote>
+          ) : null}
+        </div>
+      </section>
 
       {!loading && Boolean(homeData) && (
         <>

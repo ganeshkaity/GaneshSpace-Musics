@@ -536,3 +536,33 @@ body > * {
 .animate-gs-bar {
   animation: gsBarSlide 1.35s ease-in-out infinite;
 }
+
+@keyframes gsLyricSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes gsLyricSlideOut {
+  0% {
+    opacity: 0.85;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px);
+  }
+}
+
+.animate-gs-lyric-in {
+  animation: gsLyricSlideIn 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-gs-lyric-out {
+  animation: gsLyricSlideOut 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

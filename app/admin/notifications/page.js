@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { RefreshCw, Send } from 'lucide-react';
 import AdminGuard from '../../components/admin/AdminGuard';
 import AdminShell from '../../components/admin/AdminShell';
+import { AdminRowsSkeleton } from '../../components/admin/AdminSkeletons';
 import { adminFetch, formatAdminDate } from '../../lib/admin/adminClient';
 
 export default function AdminNotificationsPage() {
@@ -175,7 +176,7 @@ export default function AdminNotificationsPage() {
             Registered Push Endpoints ({devices.length})
           </h2>
           {loading && devices.length === 0 ? (
-            <p className="py-8 text-xs text-neutral-500">Loading registered devices...</p>
+            <AdminRowsSkeleton rows={5} />
           ) : devices.length === 0 ? (
             <p className="py-8 text-xs text-neutral-500">No push notification tokens registered yet.</p>
           ) : (

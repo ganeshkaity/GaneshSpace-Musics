@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 import { firestoreGetDoc, firestorePatchDoc } from '../../../lib/music/firebaseAdmin';
+import { buildOtpEmailTemplate } from '../../../lib/auth/otpEmailTemplate';
 
 export const dynamic = 'force-dynamic';
 
@@ -89,21 +90,19 @@ export async function POST(request) {
         auth: { user, pass },
       });
 
+      const emailPayload = buildOtpEmailTemplate({
+        email,
+        otp,
+        purpose,
+        expiresMinutes: 10,
+      });
+
       await transporter.sendMail({
         from: `"GaneshSpace Music" <${user}>`,
         to: email,
-        subject: `Your GaneshSpace Music 8-Digit Verification Code: ${otp}`,
-        text: `Your GaneshSpace Music ${purpose} code is: ${otp}\n\nThis 8-digit OTP expires in 10 minutes. If you did not request this, you can safely ignore this email.`,
-        html: `
-          <div style="font-family: Arial, sans-serif; background:#121212; color:#ffffff; padding:28px; border-radius:12px; max-width:480px; margin:0 auto;">
-            <h2 style="margin:0 0 8px; color:#1ed760;">GaneshSpace Music</h2>
-            <p style="margin:0 0 18px; color:#b3b3b3; font-size:14px;">${purpose}</p>
-            <div style="background:#1c1c1c; border:1px solid #2e2e2e; padding:18px; border-radius:8px; text-align:center; margin-bottom:18px;">
-              <span style="font-size:28px; font-weight:800; letter-spacing:6px; color:#1ed760;">${otp}</span>
-            </div>
-            <p style="margin:0; color:#a3a3a3; font-size:12px;">Enter this 8-digit OTP to continue. It expires in 10 minutes.</p>
-          </div>
-        `,
+        subject: emailPayload.subject,
+        text: emailPayload.text,
+        html: emailPayload.html,
       });
 
       return NextResponse.json({

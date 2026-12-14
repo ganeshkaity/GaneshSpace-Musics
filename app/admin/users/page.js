@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Search, X } from 'lucide-react';
 import AdminGuard from '../../components/admin/AdminGuard';
 import AdminShell from '../../components/admin/AdminShell';
+import { AdminRowsSkeleton } from '../../components/admin/AdminSkeletons';
 import { useAuth } from '../../context/AuthContext';
 import {
   adminFetch,
@@ -237,7 +238,7 @@ export default function AdminUsersPage() {
           {/* Users List */}
           <div className={`${selectedUid ? 'lg:col-span-7' : ''} min-w-0`}>
             {loading && users.length === 0 ? (
-              <p className="py-10 text-xs text-neutral-500">Loading user directory...</p>
+              <AdminRowsSkeleton rows={8} />
             ) : filteredUsers.length === 0 ? (
               <p className="py-10 text-xs text-neutral-500">No users matched your search or filter.</p>
             ) : (

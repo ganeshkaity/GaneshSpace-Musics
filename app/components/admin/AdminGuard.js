@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '../../context/AuthContext';
 import { adminFetch } from '../../lib/admin/adminClient';
 import BrandLogo from '../music/BrandLogo';
+import { AdminRouteSkeleton } from './AdminSkeletons';
 
 export default function AdminGuard({ children }) {
   const router = useRouter();
@@ -42,17 +43,7 @@ export default function AdminGuard({ children }) {
   }, [loading, currentUser, pathname, router]);
 
   if (loading || !currentUser || status === 'checking') {
-    return (
-      <div className="min-h-screen bg-[#0c0c0c] text-white flex flex-col items-center justify-center px-6">
-        <div className="flex flex-col items-center gap-3">
-          <BrandLogo size={42} />
-          <p className="text-sm font-semibold text-white">
-            GaneshSpace <span className="text-[#1ed760]">Admin</span>
-          </p>
-          <p className="text-xs text-neutral-400">Verifying administrator session...</p>
-        </div>
-      </div>
-    );
+    return <AdminRouteSkeleton pathname={pathname} />;
   }
 
   if (status === 'denied') {

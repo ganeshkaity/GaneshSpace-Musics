@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { RefreshCw } from 'lucide-react';
 import AdminGuard from './AdminGuard';
 import AdminShell from './AdminShell';
+import { AdminRowsSkeleton } from './AdminSkeletons';
 import {
   adminFetch,
   formatAdminDate,
@@ -155,7 +156,7 @@ export default function AdminDashboardView() {
             </div>
 
             {loading && !data ? (
-              <p className="py-6 text-xs text-neutral-500">Loading trend data...</p>
+              <AdminRowsSkeleton rows={5} showRank />
             ) : (data?.topDailySongs || []).length === 0 ? (
               <p className="py-6 text-xs text-neutral-500">No verified plays recorded today yet.</p>
             ) : (
@@ -204,7 +205,7 @@ export default function AdminDashboardView() {
             </div>
 
             {loading && !data ? (
-              <p className="py-6 text-xs text-neutral-500">Loading concerns...</p>
+              <AdminRowsSkeleton rows={5} />
             ) : (data?.recentConcerns || []).length === 0 ? (
               <p className="py-6 text-xs text-neutral-500">No support or privacy concerns submitted yet.</p>
             ) : (

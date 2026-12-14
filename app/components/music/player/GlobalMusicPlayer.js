@@ -47,6 +47,144 @@ import PlaylistModal from './PlaylistModal';
 import MusicSettingsModal from './MusicSettingsModal';
 import YouTubeOfficialEmbed from './YouTubeOfficialEmbed';
 
+function DesktopCoverSlidingLyric({
+  parsedLines = [],
+  activeLyricIndex = -1,
+  activeLyricText = '',
+  currentTime = 0,
+  duration = 0,
+  fallbackLabel = '',
+  onOpenFull,
+}) {
+  const outerRef = useRef(null);
+  const textRef = useRef(null);
+  const [maxShiftPx, setMaxShiftPx] = useState(0);
+  const prevRef = useRef({ key: null, text: '' });
+  const [outgoing, setOutgoing] = useState(null);
+
+  const hasSynced = Array.isArray(parsedLines) && parsedLines.length > 0;
+  const lineKey = hasSynced ? `idx-${activeLyricIndex}` : `plain-${activeLyricText}`;
+
+  useEffect(() => {
+    const prev = prevRef.current;
+    if (prev.key !== null && prev.key !== lineKey && prev.text) {
+      setOutgoing({ key: `${prev.key}-out-${Date.now()}`, text: prev.text });
+      const timer = setTimeout(() => setOutgoing(null), 320);
+      prevRef.current = { key: lineKey, text: activeLyricText };
+      return () => clearTimeout(timer);
+    }
+    prevRef.current = { key: lineKey, text: activeLyricText };
+    return undefined;
+  }, [lineKey, activeLyricText]);
+
+  useLayoutEffect(() => {
+    const outer = outerRef.current;
+    const inner = textRef.current;
+    if (!outer || !inner) {
+      setMaxShiftPx(0);
+      return;
+    }
+    const overflow = Math.max(0, inner.scrollWidth - outer.clientWidth);
+    setMaxShiftPx(overflow > 4 ? overflow + 8 : 0);
+  }, [activeLyricText, lineKey]);
+
+  const lineProgress = useMemo(() => {
+    if (!hasSynced) return 1;
+    if (activeLyricIndex < 0 || !parsedLines[activeLyricIndex]) return 0;
+    const startSec = Number(parsedLines[activeLyricIndex].timeSec || 0);
+    const nextSec =
+      parsedLines[activeLyricIndex + 1]?.timeSec ??
+      Math.max(startSec + 4, Number(duration || 0) || startSec + 5);
+    const span = Math.max(0.6, nextSec - startSec);
+    return Math.min(1, Math.max(0, (currentTime - startSec) / span));
+  }, [hasSynced, parsedLines, activeLyricIndex, currentTime, duration]);
+
+  const words = useMemo(() => {
+    const tokens = String(activeLyricText || '').trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return [];
+    const totalChars = Math.max(1, tokens.reduce((acc, t) => acc + t.length, 0));
+    let cursor = 0;
+    return tokens.map((token, idx) => {
+      const start = cursor / totalChars;
+      cursor += token.length;
+      const end = cursor / totalChars;
+      return { token, idx, start, end };
+    });
+  }, [activeLyricText]);
+
+  const shiftX = useMemo(() => {
+    if (maxShiftPx <= 0) return 0;
+    if (lineProgress <= 0.12) return 0;
+    if (lineProgress >= 0.88) return maxShiftPx;
+    return maxShiftPx * ((lineProgress - 0.12) / 0.76);
+  }, [maxShiftPx, lineProgress]);
+
+  if (!activeLyricText) {
+    return (
+      <div className="hidden md:flex w-full max-w-[390px] h-8 items-center justify-center text-center px-2">
+        <p className="text-xs font-medium text-white/45 truncate">{fallbackLabel}</p>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      ref={outerRef}
+      onClick={onOpenFull}
+      title="Open Fullscreen Lyrics"
+      className={`hidden md:flex relative w-full max-w-[390px] h-9 items-center overflow-hidden px-1 cursor-pointer group ${
+        maxShiftPx > 0 ? 'justify-start' : 'justify-center'
+      }`}
+    >
+      {outgoing && (
+        <span
+          key={outgoing.key}
+          aria-hidden="true"
+          className="animate-gs-lyric-out absolute inset-x-0 text-center text-sm lg:text-base font-bold text-white/75 whitespace-nowrap pointer-events-none truncate"
+        >
+          {outgoing.text}
+        </span>
+      )}
+
+      <span
+        key={lineKey}
+        ref={textRef}
+        style={
+          maxShiftPx > 0
+            ? { transform: `translateX(-${shiftX}px)`, transition: 'transform 220ms linear' }
+            : undefined
+        }
+        className="animate-gs-lyric-in inline-flex items-baseline gap-1 whitespace-nowrap text-sm lg:text-base tracking-tight"
+      >
+        {hasSynced ? (
+          activeLyricIndex < 0 ? (
+            <span className="font-normal text-white/45">{activeLyricText}</span>
+          ) : (
+            words.map((w) => {
+              const reached = lineProgress >= w.start;
+              return (
+                <span
+                  key={`${lineKey}-w-${w.idx}`}
+                  className={`transition-colors duration-200 ${
+                    reached ? 'font-black text-white' : 'font-normal text-white/40'
+                  }`}
+                >
+                  {w.token}
+                </span>
+              );
+            })
+          )
+        ) : (
+          <span className="font-bold text-white/90 group-hover:text-white transition-colors">
+            {activeLyricText}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
 export default function GlobalMusicPlayer() {
   const pathname = usePathname() || '/';
   const router = useRouter();
@@ -430,6 +568,7 @@ export default function GlobalMusicPlayer() {
     }
   }, [isLyricsFullscreen, activeLyricIndex, settings.lyricsAutoScroll]);
 
+  const showDesktopCoverLyrics = settings?.desktopCoverLyrics !== false;
   const activeLyricText = useMemo(() => {
     if (activeLyricIndex >= 0 && parsedLines[activeLyricIndex]) {
       return parsedLines[activeLyricIndex].text;
@@ -1097,6 +1236,27 @@ export default function GlobalMusicPlayer() {
                     <button
                       type="button"
                       onClick={() => {
+                        saveSettings({ desktopCoverLyrics: !showDesktopCoverLyrics });
+                        setShowMoreMenu(false);
+                      }}
+                      className="hidden md:flex w-full items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 font-semibold text-white text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Mic2 size={14} className="text-[#1ed760]" />
+                        <span>Cover Lyrics</span>
+                      </span>
+                      <span
+                        className={`text-[10px] uppercase font-bold ${
+                          showDesktopCoverLyrics ? 'text-[#1ed760]' : 'text-neutral-400'
+                        }`}
+                      >
+                        {showDesktopCoverLyrics ? 'On' : 'Off'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
                         cycleRepeat();
                         setShowMoreMenu(false);
                       }}
@@ -1199,18 +1359,19 @@ export default function GlobalMusicPlayer() {
                   </div>
                 )}
 
-                {/* Live 1-line lyric ONLY on Desktop (md+), intentionally hidden below cover on mobile */}
-                <div className="hidden md:flex w-full max-w-[390px] min-h-[28px] items-center justify-center text-center px-2">
-                  {activeLyricText ? (
-                    <p className="text-sm lg:text-base font-bold text-white/90 truncate tracking-tight">
-                      {activeLyricText}
-                    </p>
-                  ) : (
-                    <p className="text-xs font-medium text-white/45 truncate">
-                      {effectiveSource.sourceLabel}
-                    </p>
-                  )}
-                </div>
+                {/* Live 1-line sliding & time-bolded lyric ONLY on Desktop (md+), toggled via 3-dot Cover Lyrics */}
+                {showDesktopCoverLyrics && (
+                  <DesktopCoverSlidingLyric
+                    key={`cover-lyric-${currentTrack.id}`}
+                    parsedLines={parsedLines}
+                    activeLyricIndex={activeLyricIndex}
+                    activeLyricText={activeLyricText}
+                    currentTime={currentTime}
+                    duration={duration}
+                    fallbackLabel={effectiveSource.sourceLabel}
+                    onOpenFull={() => setIsLyricsFullscreen(true)}
+                  />
+                )}
               </div>
 
               {/* RIGHT SIDE (Mobile Bottom Half / Desktop Right Column): Info + Controls + Bottom Sheet Preview */}
@@ -2200,7 +2361,7 @@ export default function GlobalMusicPlayer() {
                 if (Date.now() - dockJustSeekedAtRef.current < 250) return;
                 seekDockTimelineAtClientX(e.currentTarget, e.clientX);
               }}
-              className="h-1 w-full bg-white/15 cursor-pointer group touch-none select-none"
+              className="h-1 md:h-[3px] w-full bg-white/15 cursor-pointer group touch-none select-none"
               title="Click, drag, or scroll to seek"
             >
               <div
@@ -2214,13 +2375,13 @@ export default function GlobalMusicPlayer() {
               />
             </div>
 
-            <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 md:py-1 flex items-center justify-between gap-2 sm:gap-3">
               {/* Clickable Artwork + Title opens player */}
               <div
                 onClick={() => setIsExpanded(true)}
                 className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 cursor-pointer group"
               >
-                <div className="relative w-9 h-9 rounded-lg overflow-hidden bg-black/30 shrink-0 border border-white/15">
+                <div className="relative w-9 h-9 md:w-8 md:h-8 rounded-lg overflow-hidden bg-black/30 shrink-0 border border-white/15">
                   {currentTrack.image ? (
                     <img
                       src={currentTrack.image}
@@ -2228,12 +2389,12 @@ export default function GlobalMusicPlayer() {
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                     />
                   ) : (
-                    <Disc3 size={18} className="m-auto mt-2 text-white/70" />
+                    <Disc3 size={16} className="m-auto mt-2 md:mt-2 text-white/70" />
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <p className="text-xs font-extrabold text-white truncate">
+                    <p className="text-xs font-extrabold text-white truncate md:leading-tight">
                       {currentTrack.title}
                     </p>
                     {effectiveSource.isPreview && (
@@ -2242,7 +2403,7 @@ export default function GlobalMusicPlayer() {
                       </span>
                     )}
                   </div>
-                  <p className={`text-[10px] truncate ${playbackError ? 'text-amber-300 font-semibold' : 'text-white/70'}`}>
+                  <p className={`text-[10px] truncate md:leading-tight ${playbackError ? 'text-amber-300 font-semibold' : 'text-white/70'}`}>
                     {playbackError || currentTrack.primaryArtistsText}
                   </p>
                 </div>
@@ -2271,15 +2432,15 @@ export default function GlobalMusicPlayer() {
                 <button
                   type="button"
                   onClick={togglePlayPause}
-                  className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center shadow transition active:scale-95 cursor-pointer"
+                  className="w-8 h-8 md:w-7 md:h-7 rounded-full bg-white text-black flex items-center justify-center shadow transition active:scale-95 cursor-pointer"
                   title={isPlaying ? 'Pause' : 'Play'}
                 >
                   {isBuffering ? (
                     <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
                   ) : isPlaying ? (
-                    <Pause size={15} fill="currentColor" />
+                    <Pause size={14} fill="currentColor" />
                   ) : (
-                    <Play size={15} fill="currentColor" className="ml-0.5" />
+                    <Play size={14} fill="currentColor" className="ml-0.5" />
                   )}
                 </button>
                 <button
@@ -2293,12 +2454,12 @@ export default function GlobalMusicPlayer() {
                 <button
                   type="button"
                   onClick={cycleRepeat}
-                  className={`hidden md:inline-flex p-1.5 rounded-full cursor-pointer ${
+                  className={`hidden md:inline-flex p-1 rounded-full cursor-pointer ${
                     repeatMode !== 'off' ? 'text-[#1ed760]' : 'text-white/70 hover:text-white'
                   }`}
                   title="Repeat"
                 >
-                  {repeatMode === 'one' ? <Repeat1 size={15} /> : <Repeat size={15} />}
+                  {repeatMode === 'one' ? <Repeat1 size={14} /> : <Repeat size={14} />}
                 </button>
               </div>
 
@@ -2310,10 +2471,10 @@ export default function GlobalMusicPlayer() {
                 <button
                   type="button"
                   onClick={clearQueue}
-                  className="p-1.5 rounded-full text-white/70 hover:text-rose-300 cursor-pointer"
+                  className="p-1.5 md:p-1 rounded-full text-white/70 hover:text-rose-300 cursor-pointer"
                   title="Close Mini-Player"
                 >
-                  <X size={16} />
+                  <X size={15} />
                 </button>
               </div>
             </div>

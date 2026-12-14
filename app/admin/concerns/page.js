@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { RefreshCw, Search, X } from 'lucide-react';
 import AdminGuard from '../../components/admin/AdminGuard';
 import AdminShell from '../../components/admin/AdminShell';
+import { AdminRowsSkeleton } from '../../components/admin/AdminSkeletons';
 import { adminFetch, formatAdminDate } from '../../lib/admin/adminClient';
 
 const STATUS_TABS = [
@@ -217,7 +218,7 @@ export default function AdminConcernsPage() {
         <div className={`grid grid-cols-1 ${activeConcern ? 'lg:grid-cols-12 lg:gap-8' : ''}`}>
           <div className={`${activeConcern ? 'lg:col-span-7' : ''} min-w-0`}>
             {loading && concerns.length === 0 ? (
-              <p className="py-10 text-xs text-neutral-500">Loading concerns...</p>
+              <AdminRowsSkeleton rows={6} />
             ) : filteredConcerns.length === 0 ? (
               <p className="py-10 text-xs text-neutral-500">No concerns match the current filter.</p>
             ) : (

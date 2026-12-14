@@ -467,6 +467,7 @@ export const DEFAULT_MUSIC_SETTINGS = {
   miniPlayerMode: 'bar', // 'bar' | 'floating'
   lyricsFontSize: 'md', // 'sm' | 'md' | 'lg'
   lyricsAutoScroll: true,
+  desktopCoverLyrics: true,
   preferItunesPreviewFallback: true,
 };
 

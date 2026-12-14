@@ -373,8 +373,8 @@ export async function fetchAlgorithmicQueue({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         seedSong,
-        excludeIds: excludeIds.slice(-200),
-        excludeTitles: excludeTitles.slice(-200),
+        excludeIds: excludeIds.slice(-260),
+        excludeTitles: excludeTitles.slice(-260),
         followedArtists: followedArtists.slice(0, 20),
         selectedArtists: selectedArtists.slice(0, 20),
         preferredLanguages: preferredLanguages.slice(0, 5),

@@ -630,15 +630,15 @@ export function MusicPlayerProvider({ children }) {
       const activeQueue = Array.isArray(baseQueue) && baseQueue.length > 0 ? baseQueue : queueRef.current;
       const extraIds = radioExcludeIdsRef.current || [];
       const extraTitles = radioExcludeTitlesRef.current || [];
-      const recent75 = (recentlyPlayedRef.current || []).slice(0, 75);
-      const recent75Ids = recent75.map((t) => t?.id).filter(Boolean).map((v) => String(v));
-      const recent75Titles = recent75.map((t) => t?.title).filter(Boolean);
+      const recent100 = (recentlyPlayedRef.current || []).slice(0, 100);
+      const recent100Ids = recent100.map((t) => t?.id).filter(Boolean).map((v) => String(v));
+      const recent100Titles = recent100.map((t) => t?.title).filter(Boolean);
 
       const excludeIds = Array.from(
-        new Set([...activeQueue.map((t) => t?.id).filter(Boolean), ...extraIds, ...recent75Ids])
+        new Set([...activeQueue.map((t) => t?.id).filter(Boolean), ...extraIds, ...recent100Ids])
       );
       const excludeTitles = Array.from(
-        new Set([...activeQueue.map((t) => t?.title).filter(Boolean), ...extraTitles, ...recent75Titles])
+        new Set([...activeQueue.map((t) => t?.title).filter(Boolean), ...extraTitles, ...recent100Titles])
       );
       const prefLangs =
         (Array.isArray(userProfile?.preferredLanguages) && userProfile.preferredLanguages.length > 0
@@ -663,7 +663,7 @@ export function MusicPlayerProvider({ children }) {
 
       const blockedIdSet = new Set([
         ...extraIds.map((idVal) => String(idVal)),
-        ...recent75Ids,
+        ...recent100Ids,
       ]);
       const baseQueueSnapshot = Array.isArray(queueRef.current) ? queueRef.current : activeQueue;
       const syncSeenIds = new Set([
@@ -673,7 +673,7 @@ export function MusicPlayerProvider({ children }) {
       const syncTitleMatcher = createTitleMatcher([
         ...baseQueueSnapshot,
         ...extraTitles,
-        ...recent75Titles,
+        ...recent100Titles,
       ]);
 
       const addedTracks = [];
@@ -689,7 +689,7 @@ export function MusicPlayerProvider({ children }) {
       queueRef.current = [...baseQueueSnapshot, ...addedTracks].slice(0, 120);
       setQueue((prev) => {
         const seenIds = new Set([...prev.map((t) => String(t?.id || '')), ...blockedIdSet]);
-        const titleMatcher = createTitleMatcher([...prev, ...extraTitles, ...recent75Titles]);
+        const titleMatcher = createTitleMatcher([...prev, ...extraTitles, ...recent100Titles]);
         const uniqueIncoming = addedTracks.filter((t) => {
           if (!t?.id || seenIds.has(String(t.id))) return false;
           if (titleMatcher.has(t)) return false;
