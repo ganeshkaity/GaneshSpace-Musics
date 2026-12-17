@@ -32,6 +32,7 @@ import MusicSection from '../components/music/sections/MusicSection';
 import ContinueListeningSection from '../components/music/sections/ContinueListeningSection';
 import DailyMixCarousel from '../components/music/sections/DailyMixCarousel';
 import YouMayLikeSection from '../components/music/sections/YouMayLikeSection';
+import JustArrivedSection from '../components/music/sections/JustArrivedSection';
 import {
   MusicArtistRowSkeleton,
   MusicArtistSkeletonItem,
@@ -706,6 +707,9 @@ function MusicsHomeContent() {
             ))
           )}
         </MusicSection>
+
+        {/* E2. JUST ARRIVED (5 Language Latest-Release Cards, User's Selected Language First) */}
+        <JustArrivedSection />
 
         {/* F. POPULAR ARTISTS */}
         <MusicSection

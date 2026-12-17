@@ -21,6 +21,7 @@ import {
   getSaavnAlbumById,
   getSaavnArtistById,
   getSaavnHomeModules,
+  getSaavnLatestReleaseSongs,
   getSaavnPlaylistById,
   getSaavnSongById,
   getSaavnSongRecommendations,
@@ -44,6 +45,7 @@ import {
   LANGUAGE_ARTIST_QUERIES,
   MOOD_DISCOVERY_ITEMS,
   POPULAR_INDIAN_ARTISTS_QUERIES,
+  SUPPORTED_LANGUAGES,
 } from '../../types/music';
 
 /**
@@ -1498,6 +1500,84 @@ export async function getRelatedArtistsForSelection({
 
     return hydrated.slice(0, limit);
   });
+}
+
+export async function getJustArrivedByLanguages({
+  languages = ['hindi', 'punjabi', 'bengali', 'english', 'tamil'],
+  artworkSource = 'jiosaavn',
+} = {}) {
+  const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
+  const cleanLangs = Array.from(
+    new Set(
+      (Array.isArray(languages) ? languages : [])
+        .map((l) => String(l || '').trim().toLowerCase())
+        .filter(Boolean)
+    )
+  ).slice(0, 5);
+
+  if (cleanLangs.length === 0) return [];
+
+  const cards = await Promise.all(
+    cleanLangs.map(async (langId) => {
+      const langMeta =
+        SUPPORTED_LANGUAGES.find((l) => l.id === langId) || {
+          id: langId,
+          label: langId.charAt(0).toUpperCase() + langId.slice(1),
+        };
+
+      const songs = await withCache(`music:just_arrived:v1:${langId}:${safeArt}`, 10 * 60 * 1000, async () => {
+        let collected = await getSaavnLatestReleaseSongs(langId).catch(() => []);
+        const titleMatcher = createTitleMatcher(collected);
+
+        if (collected.length < 8) {
+          const searchRes = await searchSaavnSongs(`latest ${langId} songs`, {
+            page: 1,
+            limit: 12,
+          }).catch(() => ({ results: [] }));
+          for (const s of searchRes.results || []) {
+            if (!s?.id || collected.some((x) => x.id === s.id) || titleMatcher.has(s)) continue;
+            const sLang = String(s.language || '').toLowerCase();
+            if (sLang && sLang !== langId) continue;
+            titleMatcher.add(s);
+            collected.push(s);
+            if (collected.length >= 12) break;
+          }
+        }
+
+        if (collected.length < 6) {
+          const itunesRes = await searchItunesSongs(`new ${langId} music`, { limit: 10 }).catch(() => []);
+          for (const s of itunesRes || []) {
+            if (!s?.id || collected.some((x) => x.id === s.id) || titleMatcher.has(s)) continue;
+            titleMatcher.add(s);
+            collected.push(s);
+            if (collected.length >= 12) break;
+          }
+        }
+
+        const deduped = [];
+        const finalSeen = new Set();
+        const finalTitles = createTitleMatcher();
+        for (const s of collected) {
+          if (!s?.id || finalSeen.has(String(s.id)) || finalTitles.has(s)) continue;
+          finalSeen.add(String(s.id));
+          finalTitles.add(s);
+          deduped.push(s);
+          if (deduped.length >= 12) break;
+        }
+
+        return enrichSongsList(deduped, safeArt, { maxEnrich: Math.min(deduped.length, 12) });
+      });
+
+      return {
+        language: langMeta.id,
+        label: langMeta.label,
+        nativeLabel: langMeta.nativeLabel || langMeta.label,
+        songs: Array.isArray(songs) ? songs : [],
+      };
+    })
+  );
+
+  return cards.filter((c) => c.songs.length > 0);
 }
 
 export { resolveLyrics };

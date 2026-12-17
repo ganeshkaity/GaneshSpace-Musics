@@ -889,6 +889,54 @@ export async function getSaavnHomeModules(language = 'hindi') {
   };
 }
 
+export async function getSaavnLatestReleaseSongs(language = 'hindi') {
+  const cleanLang = String(language || 'hindi').trim().toLowerCase();
+  const launchData = await callOfficialSaavn(
+    { __call: 'webapi.getLaunchData', language: encodeURIComponent(cleanLang) },
+    DEFAULT_TIMEOUT_MS,
+    cleanLang
+  ).catch(() => null);
+
+  const matchesLang = (item) => {
+    const itemLang = String(item?.language || '').trim().toLowerCase();
+    return !itemLang || itemLang === cleanLang;
+  };
+
+  const songs = [];
+  const albumSeeds = [];
+  const rawNewAlbums = Array.isArray(launchData?.new_albums) ? launchData.new_albums : [];
+
+  for (const item of rawNewAlbums) {
+    const t = String(item?.type || '').toLowerCase();
+    if (t === 'song' || (!t && item?.more_info?.vlink)) {
+      const s = normalizeSaavnSong(item);
+      if (s && matchesLang(s) && !songs.some((x) => x.id === s.id)) {
+        songs.push(s);
+      }
+    } else if (t === 'album' && item?.id) {
+      if (matchesLang(item) && !albumSeeds.some((a) => a.id === item.id)) {
+        albumSeeds.push(item);
+      }
+    }
+  }
+
+  // Pull first tracks from new release albums when fewer than 10 standalone singles appeared
+  if (songs.length < 10 && albumSeeds.length > 0) {
+    const details = await Promise.all(
+      albumSeeds.slice(0, 4).map((alb) => getSaavnAlbumById(alb.id).catch(() => null))
+    );
+    for (const det of details) {
+      for (const tr of (det?.tracks || []).slice(0, 2)) {
+        if (tr?.id && matchesLang(tr) && !songs.some((x) => x.id === tr.id)) {
+          songs.push(tr);
+        }
+      }
+    }
+  }
+
+  return songs.slice(0, 16);
+}
+
 export async function getSaavnLyrics(songId) {
   if (!songId) return null;
   try {

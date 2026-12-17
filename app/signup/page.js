@@ -18,6 +18,7 @@ import { isProfileDetailsComplete, resolvePostAuthRoute, useAuth } from '../cont
 import { evaluatePasswordRules } from '../lib/auth/authSettings';
 import { usePwaInstall } from '../context/PwaInstallContext';
 import BrandLogo from '../components/music/BrandLogo';
+import AuthMethodsSkeleton from '../components/auth/AuthMethodsSkeleton';
 
 const MONTHS = [
   'January',
@@ -550,7 +551,9 @@ function SignupPageContent() {
             </form>
 
             {(() => {
-              if (!authSettingsLoaded) return null;
+              if (!authSettingsLoaded) {
+                return <AuthMethodsSkeleton count={2} />;
+              }
               const m = authSettings?.methods || {};
               const showPhone = m.phone === true;
               const showGoogle = m.google === true;

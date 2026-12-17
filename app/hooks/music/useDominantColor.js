@@ -130,7 +130,67 @@ function extractDominantFromImg(imgEl) {
     bottomColor: 'rgb(11, 12, 16)',
     cardColor: hslToRgbString(h, Math.min(safeSat * 0.9, 62), Math.min(topLightness + 6, 32)),
     accentHex: '#1ed760',
+    hue: Math.round(h),
+    sat: Math.round(safeSat),
+    light: Math.round(topLightness),
   };
+}
+
+const COVER_COLOR_INFLIGHT = new Map();
+
+export function resolveCoverColor(imageUrl) {
+  if (!imageUrl || typeof window === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (COLOR_CACHE.has(imageUrl)) {
+    return Promise.resolve(COLOR_CACHE.get(imageUrl));
+  }
+  if (COVER_COLOR_INFLIGHT.has(imageUrl)) {
+    return COVER_COLOR_INFLIGHT.get(imageUrl);
+  }
+
+  const p = new Promise((resolve) => {
+    const load = (src, allowProxyFallback) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const extracted = extractDominantFromImg(img);
+          COLOR_CACHE.set(imageUrl, extracted);
+          resolve(extracted);
+        } catch {
+          if (allowProxyFallback) {
+            load(`/api/music/artwork-proxy?url=${encodeURIComponent(imageUrl)}`, false);
+          } else {
+            resolve(null);
+          }
+        }
+      };
+      img.onerror = () => {
+        if (allowProxyFallback) {
+          load(`/api/music/artwork-proxy?url=${encodeURIComponent(imageUrl)}`, false);
+        } else {
+          resolve(null);
+        }
+      };
+      img.src = src;
+    };
+    load(imageUrl, true);
+  }).finally(() => {
+    COVER_COLOR_INFLIGHT.delete(imageUrl);
+  });
+
+  COVER_COLOR_INFLIGHT.set(imageUrl, p);
+  return p;
+}
+
+export function buildDeepCardGradient({ hue, sat = 48 } = {}) {
+  if (typeof hue !== 'number' || !Number.isFinite(hue)) {
+    return 'linear-gradient(180deg, #1b1b1b 0%, #141414 100%)';
+  }
+  const h = ((Math.round(hue) % 360) + 360) % 360;
+  const s = Math.min(72, Math.max(40, Math.round(sat)));
+  return `linear-gradient(180deg, hsl(${h}, ${s}%, 26%) 0%, hsl(${h}, ${Math.max(26, Math.round(s * 0.72))}%, 14%) 48%, #141414 100%)`;
 }
 
 export function useDominantColor(imageUrl) {
