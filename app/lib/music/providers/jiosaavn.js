@@ -313,7 +313,15 @@ export function normalizeSaavnAlbum(raw) {
     year: String(raw.year || raw.more_info?.year || '').trim(),
     releaseDate: String(raw.releaseDate || raw.more_info?.release_date || raw.year || '').trim(),
     language: String(raw.language || raw.more_info?.language || '').toLowerCase(),
-    songCount: Number(raw.songCount || raw.more_info?.song_count || tracks.length || 0),
+    songCount: Number(
+      raw.songCount ||
+        raw.song_count ||
+        raw.list_count ||
+        raw.count ||
+        raw.more_info?.song_count ||
+        tracks.length ||
+        (String(raw.type || '').toLowerCase() === 'song' ? 1 : 0)
+    ),
     playCount: Number(raw.playCount || raw.play_count || 0) || undefined,
     permaUrl,
     tracks,
@@ -413,7 +421,15 @@ export function normalizeSaavnPlaylist(raw) {
     title,
     subtitle: decodeHtmlEntities(raw.subtitle || raw.more_info?.firstname || 'Curated Playlist'),
     image: images.large || images.medium || images.small,
-    songCount: Number(raw.songCount || raw.list_count || raw.more_info?.song_count || tracks.length || 0),
+    songCount: Number(
+      raw.songCount ||
+        raw.song_count ||
+        raw.list_count ||
+        raw.count ||
+        raw.more_info?.song_count ||
+        tracks.length ||
+        0
+    ),
     followerCount: Number(raw.followerCount || raw.follower_count || raw.fan_count || 0) || undefined,
     language: String(raw.language || '').toLowerCase(),
     permaUrl,
@@ -833,7 +849,28 @@ export async function getSaavnHomeModules(language = 'hindi') {
     .map(normalizeSaavnAlbum)
     .filter(Boolean)
     .filter((a, idx, arr) => arr.findIndex((x) => x.id === a.id) === idx);
-  const newAlbums = allAlbums.filter(matchesRequestedLang);
+  let newAlbums = allAlbums.filter(matchesRequestedLang);
+
+  // Fill missing track counts for New Releases albums so the cover badge always displays accurate counts
+  const missingCountAlbums = newAlbums.filter((a) => !a.songCount || a.songCount <= 0).slice(0, 14);
+  if (missingCountAlbums.length > 0) {
+    const details = await Promise.all(
+      missingCountAlbums.map((alb) => getSaavnAlbumById(alb.id).catch(() => null))
+    );
+    const countMap = new Map();
+    missingCountAlbums.forEach((alb, idx) => {
+      const det = details[idx];
+      const resolvedCount = Number(det?.songCount || det?.tracks?.length || 0);
+      if (resolvedCount > 0) {
+        countMap.set(alb.id, resolvedCount);
+      }
+    });
+    if (countMap.size > 0) {
+      newAlbums = newAlbums.map((alb) =>
+        countMap.has(alb.id) ? { ...alb, songCount: countMap.get(alb.id) } : alb
+      );
+    }
+  }
 
   const allPlaylists = [
     ...(Array.isArray(launchData?.top_playlists) ? launchData.top_playlists : []),

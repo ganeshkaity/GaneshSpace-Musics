@@ -133,18 +133,6 @@ function detectAndroidTwa() {
   }
 }
 
-function shouldPreferRedirectAuth() {
-  if (typeof window === 'undefined') return false;
-  if (detectAndroidTwa()) return true;
-  try {
-    if (window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone) {
-      return true;
-    }
-  } catch {}
-  const ua = window.navigator?.userAgent || '';
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
-}
-
 function savePendingRedirectState(payload = {}) {
   if (typeof window === 'undefined') return;
   const serialized = JSON.stringify({ ...payload, startedAt: Date.now() });
@@ -203,11 +191,9 @@ async function runPopupWithTimeout(runPopup, timeoutMs = POPUP_TIMEOUT_MS) {
 }
 
 async function runPopupWithTwaRedirect(runPopup, runRedirect, redirectMeta = {}) {
-  if (shouldPreferRedirectAuth()) {
-    savePendingRedirectState(redirectMeta);
-    await runRedirect();
-    return { redirecting: true, result: null };
-  }
+  // Always attempt popup sign-in first (including mobile browsers & Android TWA Custom Tabs):
+  // modern Chrome/Safari storage partitioning causes cross-origin signInWithRedirect to drop
+  // redirect state, whereas direct click-triggered popups avoid third-party cookie partitioning.
   try {
     const result = await runPopupWithTimeout(runPopup);
     return { redirecting: false, result };
@@ -225,6 +211,27 @@ async function runPopupWithTwaRedirect(runPopup, runRedirect, redirectMeta = {})
   }
 }
 
+const SAFE_INITIAL_AUTH_SETTINGS = {
+  ...DEFAULT_AUTH_SETTINGS,
+  methods: {
+    email: true,
+    phone: false,
+    google: false,
+    facebook: false,
+    apple: false,
+  },
+};
+
+function readCachedAuthSettings() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(AUTH_SETTINGS_CACHE_KEY);
+    return raw ? normalizeAuthSettings(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
@@ -232,15 +239,8 @@ export function AuthProvider({ children }) {
   const [redirectPending, setRedirectPending] = useState(false);
   const [redirectTargetAfterAuth, setRedirectTargetAfterAuth] = useState('');
   const [authError, setAuthError] = useState('');
-  const [authSettings, setAuthSettings] = useState(() => {
-    if (typeof window === 'undefined') return DEFAULT_AUTH_SETTINGS;
-    try {
-      const raw = window.localStorage.getItem(AUTH_SETTINGS_CACHE_KEY);
-      return raw ? normalizeAuthSettings(JSON.parse(raw)) : DEFAULT_AUTH_SETTINGS;
-    } catch {
-      return DEFAULT_AUTH_SETTINGS;
-    }
-  });
+  const [authSettings, setAuthSettings] = useState(() => readCachedAuthSettings() || SAFE_INITIAL_AUTH_SETTINGS);
+  const [authSettingsLoaded, setAuthSettingsLoaded] = useState(false);
   const [, setAuthTick] = useState(0);
   const emailAuthInFlightRef = useRef(false);
   const providerAuthInFlightRef = useRef(false);
@@ -253,7 +253,7 @@ export function AuthProvider({ children }) {
 
   const refreshAuthSettings = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/settings', { cache: 'no-store' });
+      const res = await fetch(`/api/auth/settings?_=${Date.now()}`, { cache: 'no-store' });
       const data = await res.json();
       if (data?.success && data?.settings) {
         const normalized = normalizeAuthSettings(data.settings);
@@ -265,7 +265,14 @@ export function AuthProvider({ children }) {
         }
         return normalized;
       }
-    } catch {}
+    } catch {
+      // Fall back to cached config if already present
+    } finally {
+      setAuthSettingsLoaded(true);
+    }
+    const cached = readCachedAuthSettings();
+    if (cached) return cached;
+    setAuthSettings(DEFAULT_AUTH_SETTINGS);
     return DEFAULT_AUTH_SETTINGS;
   }, []);
 
@@ -373,12 +380,18 @@ export function AuthProvider({ children }) {
           setCurrentUser(cred.user);
           setUserProfile(profile);
           setAuthTick((n) => n + 1);
-        } else if (pendingFlag && !auth.currentUser) {
+        } else if (pendingFlag) {
+          if (typeof auth.authStateReady === 'function') {
+            await auth.authStateReady().catch(() => {});
+          }
+          if (!active) return;
           clearPendingRedirectState();
           setRedirectPending(false);
-          setAuthError(
-            'Authentication did not finish returning from Google. Please try again or continue with Email & Password.'
-          );
+          if (!auth.currentUser) {
+            setAuthError(
+              'Authentication did not finish returning from Google. Please try again or continue with Email & Password.'
+            );
+          }
         } else {
           clearPendingRedirectState();
           setRedirectPending(false);
@@ -865,6 +878,7 @@ export function AuthProvider({ children }) {
     redirectTargetAfterAuth,
     authError,
     authSettings,
+    authSettingsLoaded,
     refreshAuthSettings,
     clearAuthError,
     isConfigured,

@@ -241,7 +241,7 @@ export async function getMusicHomeFeed({ language = 'hindi', artworkSource = 'ji
   const safeLang = (language || 'hindi').toLowerCase().trim();
   const safeArt = artworkSource === 'itunes' ? 'itunes' : 'jiosaavn';
 
-  return withCache(`music:home:v2:${safeLang}:${safeArt}`, 5 * 60 * 1000, async () => {
+  return withCache(`music:home:v3:${safeLang}:${safeArt}`, 5 * 60 * 1000, async () => {
     const langSeedArtists = LANGUAGE_ARTIST_QUERIES[safeLang] || [];
     const [providers, saavnModules, popularArtists] = await Promise.all([
       getProvidersStatus(),

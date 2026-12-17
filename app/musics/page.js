@@ -39,7 +39,7 @@ import {
 } from '../components/music/sections/MusicSkeletons';
 
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
-const HOME_CACHE_STORAGE_KEY = 'gs_musics_home_cache_v2';
+const HOME_CACHE_STORAGE_KEY = 'gs_musics_home_cache_v3';
 const getRecCacheStorageKey = (uid) => `gs_musics_rec_cache_v1_${uid || 'anon'}`;
 const getUiStateStorageKey = (uid) => `gs_musics_ui_state_v1_${uid || 'anon'}`;
 
@@ -609,7 +609,9 @@ function MusicsHomeContent() {
           {loading || langLoading ? (
             <MusicCarouselSkeleton count={6} />
           ) : (
-            recommendedPlaylists.map((pl) => <AlbumCard key={`pl-${pl.id}`} item={pl} kind="playlist" />)
+            recommendedPlaylists.map((pl) => (
+              <AlbumCard key={`pl-${pl.id}`} item={pl} kind="playlist" trackCountPlacement="subtitle" />
+            ))
           )}
         </MusicSection>
 
@@ -699,7 +701,9 @@ function MusicsHomeContent() {
           {loading || langLoading ? (
             <MusicCarouselSkeleton count={7} />
           ) : (
-            newReleases.map((album) => <AlbumCard key={`new-${album.id}`} item={album} kind="album" />)
+            newReleases.map((album) => (
+              <AlbumCard key={`new-${album.id}`} item={album} kind="album" trackCountPlacement="cover" />
+            ))
           )}
         </MusicSection>
 
@@ -793,7 +797,7 @@ function MusicsHomeContent() {
             seeAllHref="/musics/library?tab=recent_playlists"
           >
             {recentPlaylists.slice(0, 14).map((pl) => (
-              <AlbumCard key={`recpl-${pl.id}`} item={pl} kind="playlist" />
+              <AlbumCard key={`recpl-${pl.id}`} item={pl} kind="playlist" trackCountPlacement="subtitle" />
             ))}
           </MusicSection>
         )}

@@ -259,9 +259,17 @@ export default function AdminSettingsPage() {
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-semibold text-white">{opt.label}</span>
-                          {opt.mandatory && (
+                          {opt.mandatory ? (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#1ed760]">
                               <Lock size={11} /> Mandatory
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-wider ${
+                                checked ? 'text-[#1ed760]' : 'text-neutral-500'
+                              }`}
+                            >
+                              {checked ? 'Opted In' : 'Opted Out'}
                             </span>
                           )}
                         </div>

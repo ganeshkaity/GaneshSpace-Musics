@@ -105,6 +105,8 @@ function SignupPageContent() {
     redirectTargetAfterAuth,
     authError,
     authSettings,
+    authSettingsLoaded,
+    refreshAuthSettings,
     clearAuthError,
     authenticateWithEmail,
     signUpWithEmail,
@@ -150,6 +152,17 @@ function SignupPageContent() {
   const [busy, setBusy] = useState(false);
   const [activeProvider, setActiveProvider] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    void refreshAuthSettings?.();
+  }, [refreshAuthSettings]);
+
+  useEffect(() => {
+    if (step === 'phone' && authSettingsLoaded && authSettings?.methods?.phone !== true) {
+      setStep('email');
+      setConfirmationResult(null);
+    }
+  }, [step, authSettingsLoaded, authSettings?.methods?.phone]);
 
   useEffect(() => {
     if (authError) {
@@ -537,11 +550,12 @@ function SignupPageContent() {
             </form>
 
             {(() => {
+              if (!authSettingsLoaded) return null;
               const m = authSettings?.methods || {};
-              const showPhone = Boolean(m.phone);
-              const showGoogle = Boolean(m.google);
-              const showFacebook = Boolean(m.facebook);
-              const showApple = Boolean(m.apple);
+              const showPhone = m.phone === true;
+              const showGoogle = m.google === true;
+              const showFacebook = m.facebook === true;
+              const showApple = m.apple === true;
               const hasOptionalMethods = showPhone || showGoogle || showFacebook || showApple;
               if (!hasOptionalMethods) return null;
 

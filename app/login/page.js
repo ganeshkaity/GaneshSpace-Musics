@@ -73,6 +73,8 @@ function LoginPageContent() {
     redirectTargetAfterAuth,
     authError,
     authSettings,
+    authSettingsLoaded,
+    refreshAuthSettings,
     clearAuthError,
     authenticateWithEmail,
     signInWithGoogle,
@@ -101,6 +103,17 @@ function LoginPageContent() {
   const [activeProvider, setActiveProvider] = useState('');
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+
+  useEffect(() => {
+    void refreshAuthSettings?.();
+  }, [refreshAuthSettings]);
+
+  useEffect(() => {
+    if (mode === 'phone' && authSettingsLoaded && authSettings?.methods?.phone !== true) {
+      setMode('email');
+      setConfirmationResult(null);
+    }
+  }, [mode, authSettingsLoaded, authSettings?.methods?.phone]);
 
   useEffect(() => {
     if (authError) {
@@ -655,11 +668,12 @@ function LoginPageContent() {
         )}
 
         {(() => {
+          if (!authSettingsLoaded) return null;
           const m = authSettings?.methods || {};
-          const showPhone = Boolean(m.phone);
-          const showGoogle = Boolean(m.google);
-          const showFacebook = Boolean(m.facebook);
-          const showApple = Boolean(m.apple);
+          const showPhone = m.phone === true;
+          const showGoogle = m.google === true;
+          const showFacebook = m.facebook === true;
+          const showApple = m.apple === true;
           const hasOptionalMethods = showPhone || showGoogle || showFacebook || showApple;
           if (!hasOptionalMethods) return null;
 

@@ -104,7 +104,7 @@ export function useTrendingPlaceholderTitles({
   language = 'hindi',
   artworkSource = 'jiosaavn',
   isTyping = false,
-  intervalMs = 2300,
+  intervalMs = 5500,
 } = {}) {
   const [titles, setTitles] = useState([]);
   const [activeIndex, setActiveIndex] = useState(0);

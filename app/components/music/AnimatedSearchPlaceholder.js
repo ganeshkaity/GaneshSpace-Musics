@@ -19,7 +19,7 @@ export default function AnimatedSearchPlaceholder({
         @keyframes gsPlaceholderSlideUp {
           0% {
             opacity: 0;
-            transform: translateY(65%);
+            transform: translateY(100%);
           }
           100% {
             opacity: 1;
@@ -31,7 +31,7 @@ export default function AnimatedSearchPlaceholder({
         key={`${activeIndex}-${title}`}
         className="block w-full truncate will-change-transform"
         style={{
-          animation: 'gsPlaceholderSlideUp 360ms cubic-bezier(0.22, 1, 0.36, 1) both',
+          animation: 'gsPlaceholderSlideUp 750ms cubic-bezier(0.22, 1, 0.36, 1) both',
         }}
       >
         {title}

@@ -4,7 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { Disc3, ListMusic, ListPlus } from 'lucide-react';
 
-export default function AlbumCard({ item, kind = 'album' }) {
+export default function AlbumCard({ item, kind = 'album', trackCountPlacement = 'default' }) {
   if (!item) return null;
   const href =
     kind === 'playlist'
@@ -19,6 +19,7 @@ export default function AlbumCard({ item, kind = 'album' }) {
     item.songCount ??
       item.trackCount ??
       item.songsCount ??
+      item.count ??
       item.more_info?.song_count ??
       item.list_count ??
       (Array.isArray(item.tracks) ? item.tracks.length : 0) ??
@@ -28,14 +29,14 @@ export default function AlbumCard({ item, kind = 'album' }) {
   const subtitleCountMatch =
     rawCount > 0 ? null : String(item.subtitle || '').match(/(\d+)\s*(?:songs?|tracks?)/i);
   const songCount = rawCount > 0 ? rawCount : subtitleCountMatch ? Number(subtitleCountMatch[1]) : 0;
+  const countLabel =
+    songCount > 0 ? `${songCount} ${songCount === 1 ? 'Track' : 'Tracks'}` : '';
 
+  const showTopLeftCount = trackCountPlacement === 'cover' && songCount > 0;
   const subtitle =
-    item.subtitle ||
-    (songCount > 0
-      ? `${songCount} ${songCount === 1 ? 'Song' : 'Songs'}`
-      : item.year
-        ? `${item.year}`
-        : '');
+    trackCountPlacement === 'subtitle'
+      ? countLabel || (kind === 'playlist' ? 'Playlist' : 'Album')
+      : item.subtitle || countLabel || (item.year ? `${item.year}` : '');
   const displaySubtitle = subtitle || (kind === 'playlist' ? 'Curated Playlist' : 'Album');
 
   return (
@@ -43,11 +44,11 @@ export default function AlbumCard({ item, kind = 'album' }) {
       href={href}
       className="group relative flex flex-col w-[148px] sm:w-[172px] shrink-0 cursor-pointer select-none"
     >
-      {/* Clean Square Artwork with Top-Left Song Count */}
+      {/* Clean Square Artwork with Optional Top-Left Track Count */}
       <div className="relative aspect-square w-full rounded-lg overflow-hidden bg-[#181818] mb-2">
-        {(songCount > 0 || item.isUserPlaylist) && (
+        {showTopLeftCount && (
           <span className="absolute top-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm text-[10px] font-bold text-white leading-tight pointer-events-none">
-            {songCount} {songCount === 1 ? 'Song' : 'Songs'}
+            {countLabel}
           </span>
         )}
         {image ? (

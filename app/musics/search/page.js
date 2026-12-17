@@ -95,7 +95,7 @@ function MusicSearchContent() {
       language: settings?.preferredLanguage || 'hindi',
       artworkSource: settings?.artworkSource || 'jiosaavn',
       isTyping: Boolean(query.trim().length > 0),
-      intervalMs: 2300,
+      intervalMs: 5500,
     });
 
   const searchInputRef = useRef(null);

@@ -683,7 +683,12 @@ function MusicLibraryContent() {
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-4 [&>*]:!w-full">
                 {recentPlaylists.map((pl) => (
-                  <AlbumCard key={`lib-recpl-${pl.id}`} item={pl} kind="playlist" />
+                  <AlbumCard
+                    key={`lib-recpl-${pl.id}`}
+                    item={pl}
+                    kind="playlist"
+                    trackCountPlacement="subtitle"
+                  />
                 ))}
               </div>
             )}
