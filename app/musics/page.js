@@ -772,19 +772,19 @@ function MusicsHomeContent() {
               key={`home-lang-${lang.id}`}
               href={`/musics/language/${encodeURIComponent(lang.id)}`}
               style={{ background: lang.cardBg }}
-              className="group relative overflow-hidden rounded-xl p-3.5 h-[88px] flex items-center justify-between gap-2 text-left border border-white/20 hover:border-white/45 transition-all duration-200 hover:-translate-y-0.5 shadow-lg"
+              className="group relative overflow-hidden rounded-xl p-3.5 h-[88px] flex items-center justify-between gap-2 text-left border border-white/10 hover:border-white/25 transition-all duration-200 hover:-translate-y-0.5 shadow-md"
             >
               <div className="flex flex-col min-w-0 z-10">
-                <span className="text-base font-black text-white leading-tight truncate drop-shadow-sm">
+                <span className="text-base font-black text-white leading-tight truncate">
                   {lang.nativeLabel}
                 </span>
-                <span className="text-[11px] font-bold text-white/90 mt-0.5 truncate">
+                <span className="text-[11px] font-semibold text-white/75 mt-0.5 truncate">
                   {lang.label}
                 </span>
               </div>
               <span
                 aria-hidden="true"
-                className="text-3xl sm:text-4xl font-black text-white/35 group-hover:text-white/50 transition select-none shrink-0 leading-none"
+                className="text-3xl sm:text-4xl font-black text-white/25 group-hover:text-white/35 transition select-none shrink-0 leading-none"
               >
                 {lang.glyph}
               </span>
