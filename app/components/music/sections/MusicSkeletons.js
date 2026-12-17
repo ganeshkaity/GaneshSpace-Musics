@@ -5,7 +5,7 @@ import React from 'react';
 export function MusicCardSkeletonItem() {
   return (
     <div className="w-[148px] sm:w-[172px] shrink-0 space-y-2">
-      <div className="aspect-square w-full rounded-lg bg-white/10 animate-pulse" />
+      <div className="aspect-square w-full rounded bg-white/10 animate-pulse" />
       <div className="space-y-1.5">
         <div className="h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
         <div className="h-2.5 w-3/5 rounded bg-white/5 animate-pulse" />

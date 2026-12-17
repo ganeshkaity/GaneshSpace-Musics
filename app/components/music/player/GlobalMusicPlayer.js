@@ -1165,7 +1165,7 @@ export default function GlobalMusicPlayer() {
                   />
                 )}
                 {showMoreMenu && (
-                  <div className="absolute right-0 top-full mt-2 w-60 rounded-2xl bg-[#181b22]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-1.5 z-50 text-xs">
+                  <div className="absolute right-0 top-full mt-2 w-60 rounded-2xl bg-[#181818]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-1.5 z-50 text-xs">
                     <button
                       type="button"
                       onClick={handleDownloadSong}
@@ -1552,7 +1552,7 @@ export default function GlobalMusicPlayer() {
                     {showTimerMenu && (
                       <>
                         <div className="fixed inset-0 z-40" onClick={() => setShowTimerMenu(false)} />
-                        <div className="absolute right-0 bottom-full mb-2 w-44 rounded-2xl bg-[#181b22]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-1.5 z-50 text-xs">
+                        <div className="absolute right-0 bottom-full mb-2 w-44 rounded-2xl bg-[#181818]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-1.5 z-50 text-xs">
                           <p className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400">
                             Sleep Timer
                           </p>
@@ -1593,7 +1593,7 @@ export default function GlobalMusicPlayer() {
                     {showVolumePopover && (
                       <>
                         <div className="fixed inset-0 z-40" onClick={() => setShowVolumePopover(false)} />
-                        <div className="absolute left-0 bottom-full mb-2 w-60 rounded-2xl bg-[#181b22]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-3.5 z-50 space-y-3" data-no-gesture="true">
+                        <div className="absolute left-0 bottom-full mb-2 w-60 rounded-2xl bg-[#181818]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-3.5 z-50 space-y-3" data-no-gesture="true">
                           <div className="flex items-center justify-between text-xs font-bold">
                             <span>Playback Volume</span>
                             <button
@@ -1881,7 +1881,7 @@ export default function GlobalMusicPlayer() {
               data-no-gesture="true"
             >
               <div
-                className="w-full max-w-xl mx-auto bg-[#141720] rounded-t-3xl sm:rounded-3xl border border-white/15 p-5 max-h-[80vh] flex flex-col shadow-2xl"
+                className="w-full max-w-xl mx-auto bg-[#161616] rounded-t-3xl sm:rounded-3xl border border-white/15 p-5 max-h-[80vh] flex flex-col shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between pb-3 border-b border-white/10">
@@ -1981,9 +1981,9 @@ export default function GlobalMusicPlayer() {
                               onClick={() => playSong(track, queue)}
                               className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
                             >
-                              <span className="text-xs font-mono text-gray-400 w-5 text-center shrink-0">
-                                {active ? <Radio size={13} className="text-[#1ed760] mx-auto animate-pulse" /> : idx + 1}
-                              </span>
+                              {active && (
+                                <Radio size={14} className="text-[#1ed760] shrink-0 animate-pulse" />
+                              )}
                               <img
                                 src={track.image || '/logo.png'}
                                 alt={track.title}
@@ -2024,7 +2024,7 @@ export default function GlobalMusicPlayer() {
               data-no-gesture="true"
             >
               <div
-                className="w-full max-w-md mx-auto bg-[#141720] rounded-t-3xl sm:rounded-3xl border border-white/15 p-5 sm:p-6 shadow-2xl space-y-5"
+                className="w-full max-w-md mx-auto bg-[#161616] rounded-t-3xl sm:rounded-3xl border border-white/15 p-5 sm:p-6 shadow-2xl space-y-5"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between pb-3 border-b border-white/10">
@@ -2212,7 +2212,7 @@ export default function GlobalMusicPlayer() {
         settings.miniPlayerMode === 'floating' ? (
           <div
             style={{ left: `${floatingPos.x}px`, top: `${floatingPos.y}px` }}
-            className="fixed z-[95] w-[292px] rounded-2xl bg-[#111520]/95 backdrop-blur-2xl border border-sky-400/35 shadow-[0_18px_50px_rgba(0,0,0,0.85)] overflow-hidden text-white select-none"
+            className="fixed z-[95] w-[292px] rounded-2xl bg-[#181818]/95 backdrop-blur-2xl border border-white/15 shadow-[0_18px_50px_rgba(0,0,0,0.85)] overflow-hidden text-white select-none"
           >
             <div
               onPointerDown={handleFloatingPointerDown}

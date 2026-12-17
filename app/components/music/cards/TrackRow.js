@@ -121,7 +121,7 @@ export default function TrackRow({
 
           {showArtwork &&
             (clickToPlay ? (
-              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden bg-[#10141e] shrink-0 border border-white/5">
+              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden bg-[#181818] shrink-0 border border-white/5">
                 {song.image ? (
                   <img src={song.image} alt={song.title} loading="lazy" className="w-full h-full object-cover" />
                 ) : (
@@ -133,7 +133,7 @@ export default function TrackRow({
             ) : (
               <Link
                 href={`/musics/song/${encodeURIComponent(song.id)}`}
-                className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden bg-[#10141e] shrink-0 border border-white/5"
+                className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden bg-[#181818] shrink-0 border border-white/5"
               >
                 {song.image ? (
                   <img src={song.image} alt={song.title} loading="lazy" className="w-full h-full object-cover" />

@@ -79,7 +79,7 @@ export default function SongCard({ song, queueContext = null, showPlayCount = fa
         className="group relative flex flex-col w-[148px] sm:w-[172px] shrink-0 cursor-pointer select-none"
       >
         {/* Clean Square Artwork (Optional Top-Right Play Count on Trending Cards) */}
-        <div className="relative aspect-square w-full rounded-lg overflow-hidden bg-[#181818] mb-2">
+        <div className="relative aspect-square w-full rounded overflow-hidden bg-[#181818] mb-2">
           {song.image ? (
             <img
               src={song.image}
