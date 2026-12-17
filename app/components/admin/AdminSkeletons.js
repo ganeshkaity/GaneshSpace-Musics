@@ -49,7 +49,7 @@ export function AdminRouteSkeleton({ pathname = '/admin' }) {
         </div>
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-6 border-t border-white/5 py-3 overflow-hidden">
-          {Array.from({ length: 5 }).map((_, idx) => (
+          {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={`adm-tab-sk-${idx}`}
               className={`h-3.5 w-20 rounded animate-pulse shrink-0 ${

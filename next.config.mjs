@@ -5,8 +5,31 @@ const nextConfig = {
   experimental: {
     serverComponentsExternalPackages: ['sharp'],
   },
+  async rewrites() {
+    const authDomain = (process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || '').trim();
+    if (!authDomain) return [];
+    return [
+      {
+        source: '/__/auth/:path*',
+        destination: `https://${authDomain}/__/auth/:path*`,
+      },
+      {
+        source: '/__/firebase/:path*',
+        destination: `https://${authDomain}/__/firebase/:path*`,
+      },
+    ];
+  },
   async headers() {
     return [
+      {
+        source: '/((?!.well-known).*)',
+        headers: [
+          {
+            key: 'Cross-Origin-Opener-Policy',
+            value: 'same-origin-allow-popups',
+          },
+        ],
+      },
       {
         source: '/.well-known/assetlinks.json',
         headers: [

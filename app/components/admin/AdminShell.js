@@ -13,6 +13,7 @@ const ADMIN_TABS = [
   { href: '/admin/todays-trend', match: ['/admin/todays-trend'], label: "Today's Trend" },
   { href: '/admin/concerns', match: ['/admin/concerns'], label: 'Concerns' },
   { href: '/admin/notifications', match: ['/admin/notifications'], label: 'Notifications' },
+  { href: '/admin/settings', match: ['/admin/settings'], label: 'Setting' },
 ];
 
 export default function AdminShell({ title, subtitle, actions = null, children }) {

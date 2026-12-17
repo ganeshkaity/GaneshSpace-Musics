@@ -15,15 +15,27 @@ export default function AlbumCard({ item, kind = 'album' }) {
 
   const title = item.title || item.name || 'Untitled';
   const image = item.image || item.coverImage || '';
+  const rawCount = Number(
+    item.songCount ??
+      item.trackCount ??
+      item.songsCount ??
+      item.more_info?.song_count ??
+      item.list_count ??
+      (Array.isArray(item.tracks) ? item.tracks.length : 0) ??
+      (Array.isArray(item.songs) ? item.songs.length : 0) ??
+      0
+  );
+  const subtitleCountMatch =
+    rawCount > 0 ? null : String(item.subtitle || '').match(/(\d+)\s*(?:songs?|tracks?)/i);
+  const songCount = rawCount > 0 ? rawCount : subtitleCountMatch ? Number(subtitleCountMatch[1]) : 0;
+
   const subtitle =
     item.subtitle ||
-    (item.songCount
-      ? `${item.songCount} Tracks`
-      : item.tracks?.length
-        ? `${item.tracks.length} Tracks`
-        : item.year
-          ? `${item.year}`
-          : '');
+    (songCount > 0
+      ? `${songCount} ${songCount === 1 ? 'Song' : 'Songs'}`
+      : item.year
+        ? `${item.year}`
+        : '');
   const displaySubtitle = subtitle || (kind === 'playlist' ? 'Curated Playlist' : 'Album');
 
   return (
@@ -31,8 +43,13 @@ export default function AlbumCard({ item, kind = 'album' }) {
       href={href}
       className="group relative flex flex-col w-[148px] sm:w-[172px] shrink-0 cursor-pointer select-none"
     >
-      {/* Clean Square Artwork Only (No Container Box, Borders, or Overlay Badges) */}
+      {/* Clean Square Artwork with Top-Left Song Count */}
       <div className="relative aspect-square w-full rounded-lg overflow-hidden bg-[#181818] mb-2">
+        {(songCount > 0 || item.isUserPlaylist) && (
+          <span className="absolute top-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm text-[10px] font-bold text-white leading-tight pointer-events-none">
+            {songCount} {songCount === 1 ? 'Song' : 'Songs'}
+          </span>
+        )}
         {image ? (
           <img
             src={image}

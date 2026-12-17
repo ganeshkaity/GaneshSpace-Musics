@@ -34,6 +34,8 @@ import { usePwaInstall } from '../../context/PwaInstallContext';
 import BrandLogo from './BrandLogo';
 import SearchSuggestionsDropdown, { useSearchAutocomplete } from './SearchSuggestionsDropdown';
 import VoiceSearchModal from './VoiceSearchModal';
+import AnimatedSearchPlaceholder from './AnimatedSearchPlaceholder';
+import { useTrendingPlaceholderTitles } from '../../lib/music/useTrendingPlaceholderTitles';
 
 export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
   const router = useRouter();
@@ -56,6 +58,14 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  const { currentTitle: trendingPlaceholderTitle, activeIndex: trendingPlaceholderIdx } =
+    useTrendingPlaceholderTitles({
+      language: settings?.preferredLanguage || userProfile?.preferredLanguage || 'hindi',
+      artworkSource: settings?.artworkSource || 'jiosaavn',
+      isTyping: Boolean(query.trim().length > 0),
+      intervalMs: 2300,
+    });
 
   const {
     matchingHistory,
@@ -164,8 +174,14 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
           }}
           onBlur={() => setTimeout(() => setFocused(false), 180)}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="What do you want to listen to?"
+          placeholder={trendingPlaceholderTitle ? '' : 'What do you want to listen to?'}
           className="w-full pl-10 pr-9 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.13] focus:bg-white/[0.16] border border-white/[0.15] focus:border-[#1ed760]/60 text-xs sm:text-sm text-white placeholder-neutral-300/75 focus:outline-none transition-all backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]"
+        />
+        <AnimatedSearchPlaceholder
+          title={trendingPlaceholderTitle}
+          activeIndex={trendingPlaceholderIdx}
+          visible={!query && Boolean(trendingPlaceholderTitle)}
+          className="left-10 right-9 h-5 text-xs sm:text-sm text-neutral-300/75"
         />
         {query ? (
           <button

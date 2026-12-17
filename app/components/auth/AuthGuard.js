@@ -2,17 +2,18 @@
 
 import React, { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { useAuth } from '../../context/AuthContext';
+import { isProfileDetailsComplete, useAuth } from '../../context/AuthContext';
 import BrandLogo from '../music/BrandLogo';
 import { MusicRouteSkeleton } from '../music/sections/MusicSkeletons';
 
 export default function AuthGuard({ children, requireOnboarding = true }) {
   const router = useRouter();
   const pathname = usePathname() || '/';
-  const { currentUser, userProfile, loading, logout } = useAuth();
+  const { currentUser, userProfile, loading, redirectPending, logout } = useAuth();
+  const effectiveLoading = loading || redirectPending;
 
-  const needsLogin = !loading && !currentUser;
-  const isBanned = !loading && Boolean(currentUser) && Boolean(userProfile?.banned);
+  const needsLogin = !effectiveLoading && !currentUser;
+  const isBanned = !effectiveLoading && Boolean(currentUser) && Boolean(userProfile?.banned);
   const twoFactorSessionMatch = (() => {
     if (!currentUser || typeof window === 'undefined') return false;
     try {
@@ -25,20 +26,28 @@ export default function AuthGuard({ children, requireOnboarding = true }) {
     }
   })();
   const needs2FA =
-    !loading &&
+    !effectiveLoading &&
     Boolean(currentUser) &&
     Boolean(userProfile?.twoFactorEnabled) &&
     !twoFactorSessionMatch;
-  const needsOnboarding =
-    !loading &&
+  const needsProfileDetails =
+    !effectiveLoading &&
     Boolean(currentUser) &&
     !needs2FA &&
+    requireOnboarding &&
+    userProfile !== null &&
+    !isProfileDetailsComplete(userProfile);
+  const needsOnboarding =
+    !effectiveLoading &&
+    Boolean(currentUser) &&
+    !needs2FA &&
+    !needsProfileDetails &&
     requireOnboarding &&
     userProfile !== null &&
     !userProfile.onboardingCompleted;
 
   useEffect(() => {
-    if (loading) return;
+    if (effectiveLoading) return;
     if (!currentUser) {
       const target = pathname && pathname !== '/login' && pathname !== '/signup' ? pathname : '/musics';
       router.replace(`/signup?redirect=${encodeURIComponent(target)}`);
@@ -50,10 +59,15 @@ export default function AuthGuard({ children, requireOnboarding = true }) {
       router.replace(`/login?redirect=${encodeURIComponent(target)}`);
       return;
     }
+    if (needsProfileDetails && pathname !== '/signup') {
+      const target = pathname && pathname !== '/login' && pathname !== '/signup' ? pathname : '/musics';
+      router.replace(`/signup?step=details&redirect=${encodeURIComponent(target)}`);
+      return;
+    }
     if (needsOnboarding && pathname !== '/preferences') {
       router.replace('/preferences');
     }
-  }, [loading, currentUser, needs2FA, needsOnboarding, pathname, router]);
+  }, [effectiveLoading, currentUser, isBanned, needs2FA, needsProfileDetails, needsOnboarding, pathname, router]);
 
   if (isBanned) {
     return (
@@ -81,7 +95,7 @@ export default function AuthGuard({ children, requireOnboarding = true }) {
     );
   }
 
-  if (loading || needsLogin || needs2FA || needsOnboarding) {
+  if (effectiveLoading || needsLogin || needs2FA || needsProfileDetails || needsOnboarding) {
     return <MusicRouteSkeleton pathname={pathname} />;
   }
 

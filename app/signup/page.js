@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
   Check,
@@ -12,8 +12,10 @@ import {
   Loader2,
   Smartphone,
   Download,
+  X,
 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { isProfileDetailsComplete, resolvePostAuthRoute, useAuth } from '../context/AuthContext';
+import { evaluatePasswordRules } from '../lib/auth/authSettings';
 import { usePwaInstall } from '../context/PwaInstallContext';
 import BrandLogo from '../components/music/BrandLogo';
 
@@ -85,10 +87,26 @@ function AppleIcon() {
 
 function SignupPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectParam = searchParams?.get('redirect') || '/musics';
+  const safeRedirectTarget =
+    redirectParam.startsWith('/') &&
+    !redirectParam.startsWith('//') &&
+    redirectParam !== '/login' &&
+    redirectParam !== '/signup'
+      ? redirectParam
+      : '/musics';
+
   const {
     currentUser,
     userProfile,
     loading: authLoading,
+    redirectPending,
+    redirectTargetAfterAuth,
+    authError,
+    authSettings,
+    clearAuthError,
+    authenticateWithEmail,
     signUpWithEmail,
     signInWithGoogle,
     signInWithFacebook,
@@ -130,34 +148,53 @@ function SignupPageContent() {
   const [confirmationResult, setConfirmationResult] = useState(null);
 
   const [busy, setBusy] = useState(false);
+  const [activeProvider, setActiveProvider] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (authLoading || !currentUser || userProfile === null) return;
-    if (userProfile.onboardingCompleted) {
-      router.replace('/musics');
+    if (authError) {
+      setError(authError);
+    }
+  }, [authError]);
+
+  useEffect(() => {
+    if (authLoading || redirectPending || !currentUser || userProfile === null) return;
+
+    const effectiveTarget = redirectTargetAfterAuth || safeRedirectTarget;
+    let verified2FA = false;
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = window.localStorage.getItem(`gs_2fa_verified_${currentUser.uid}`);
+        const signInStamp = currentUser.metadata?.lastSignInTime || 'verified';
+        verified2FA = Boolean(saved && (saved === signInStamp || saved === 'verified'));
+      } catch {}
+    }
+
+    if (userProfile.twoFactorEnabled && !verified2FA) {
+      router.replace(`/login?redirect=${encodeURIComponent(effectiveTarget)}`);
       return;
     }
-    if (userProfile.profileCompleted) {
+
+    if (userProfile.onboardingCompleted) {
+      router.replace(effectiveTarget);
+      return;
+    }
+    if (isProfileDetailsComplete(userProfile)) {
       router.replace('/preferences');
       return;
     }
-    // If OAuth / Phone user just signed up and still needs Step 1 of 2 & Step 2 of 2
-    if (!socialSignupActive && step === 'email') {
+    // If OAuth / Phone / Email user still needs Step 1 of 2 & Step 2 of 2
+    if (!socialSignupActive && (step === 'email' || step === 'password')) {
       setSocialSignupActive(true);
       setEmail(currentUser.email || userProfile.email || '');
       setDisplayName(currentUser.displayName || userProfile.displayName || '');
       setStep('details');
     }
-  }, [authLoading, currentUser, userProfile, router, socialSignupActive, step]);
+  }, [authLoading, redirectPending, currentUser, userProfile, router, socialSignupActive, step, redirectTargetAfterAuth, safeRedirectTarget]);
 
-  const passwordRules = useMemo(
-    () => ({
-      hasLetter: /[a-zA-Z]/.test(password),
-      hasNumOrSpecial: /[0-9!@#$%^&*()_+\-=\[\]{};':"\\|,.<>/?]/.test(password),
-      minLen: password.length >= 8,
-    }),
-    [password]
+  const passwordEvaluation = useMemo(
+    () => evaluatePasswordRules(password, authSettings?.passwordRules),
+    [password, authSettings?.passwordRules]
   );
 
   const handleEmailNext = (e) => {
@@ -171,14 +208,41 @@ function SignupPageContent() {
     setStep('password');
   };
 
-  const handlePasswordNext = (e) => {
+  const handlePasswordNext = async (e) => {
     e.preventDefault();
     setError('');
-    if (!passwordRules.hasLetter || !passwordRules.hasNumOrSpecial || !passwordRules.minLen) {
-      setError('Please meet all password requirements below.');
+    clearAuthError?.();
+    if (!password) {
+      setError('Please enter your password.');
       return;
     }
-    setStep('details');
+    setBusy(true);
+    try {
+      const { user, profile } = await authenticateWithEmail({
+        email,
+        password,
+        validateNewPassword: true,
+      });
+
+      if (profile?.twoFactorEnabled) {
+        router.replace(`/login?redirect=${encodeURIComponent(safeRedirectTarget)}`);
+        return;
+      }
+
+      if (isProfileDetailsComplete(profile)) {
+        router.replace(resolvePostAuthRoute(profile, safeRedirectTarget));
+        return;
+      }
+
+      setSocialSignupActive(true);
+      setEmail(user?.email || email.trim());
+      setDisplayName((prev) => prev || user?.displayName || profile?.displayName || '');
+      setStep('details');
+    } catch (err) {
+      setError(err?.message || 'Unable to verify credentials.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleDetailsNext = (e) => {
@@ -336,19 +400,30 @@ function SignupPageContent() {
     }
   };
 
-  const handleSocialSignup = async (fn) => {
+  const handleSocialSignup = async (fn, providerName = 'google') => {
     setError('');
+    clearAuthError?.();
+    setActiveProvider(providerName);
     setBusy(true);
+    let redirectTimeout = null;
     try {
-      const res = await fn();
-      if (!res || res.redirecting) return;
-      const { user, profile } = res;
-      if (profile?.onboardingCompleted) {
-        router.replace('/musics');
+      const res = await fn({ redirectTo: safeRedirectTarget });
+      if (!res || res.ignoredDuplicate) return;
+      if (res.redirecting) {
+        redirectTimeout = setTimeout(() => {
+          setBusy(false);
+          setActiveProvider('');
+          setError('Authentication redirect timed out. Please try again.');
+        }, 15000);
         return;
       }
-      if (profile?.profileCompleted) {
-        router.replace('/preferences');
+      const { user, profile } = res;
+      if (profile?.twoFactorEnabled) {
+        router.replace(`/login?redirect=${encodeURIComponent(safeRedirectTarget)}`);
+        return;
+      }
+      if (isProfileDetailsComplete(profile)) {
+        router.replace(resolvePostAuthRoute(profile, safeRedirectTarget));
         return;
       }
       setSocialSignupActive(true);
@@ -358,7 +433,10 @@ function SignupPageContent() {
     } catch (err) {
       setError(err?.message || 'Social sign-up failed.');
     } finally {
-      setBusy(false);
+      if (!redirectTimeout) {
+        setBusy(false);
+        setActiveProvider('');
+      }
     }
   };
 
@@ -397,6 +475,15 @@ function SignupPageContent() {
       setBusy(false);
     }
   };
+
+  if (redirectPending) {
+    return (
+      <div className="min-h-screen bg-[#121212] flex flex-col items-center justify-center gap-3 text-white">
+        <Loader2 size={26} className="text-[#1ed760] animate-spin" />
+        <p className="text-xs font-medium text-neutral-300">Completing sign-in...</p>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#121212] text-white flex flex-col justify-between px-4 py-8 sm:py-10">
@@ -449,63 +536,93 @@ function SignupPageContent() {
               </button>
             </form>
 
-            <div className="my-5 text-xs font-bold text-neutral-300">or</div>
+            {(() => {
+              const m = authSettings?.methods || {};
+              const showPhone = Boolean(m.phone);
+              const showGoogle = Boolean(m.google);
+              const showFacebook = Boolean(m.facebook);
+              const showApple = Boolean(m.apple);
+              const hasOptionalMethods = showPhone || showGoogle || showFacebook || showApple;
+              if (!hasOptionalMethods) return null;
 
-            <div className="w-full space-y-2.5">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setError(
-                    'Mobile number sign-up is currently not working or not available. Please continue with Email, Google, or Facebook.'
-                  );
-                }}
-                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
-              >
-                <Smartphone size={18} className="absolute left-5 text-neutral-200" />
-                <span>Sign up with phone number</span>
-              </button>
+              return (
+                <>
+                  <div className="my-5 text-xs font-bold text-neutral-300">or</div>
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleSocialSignup(signInWithGoogle)}
-                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
-              >
-                <span className="absolute left-5 flex items-center">
-                  <GoogleIcon />
-                </span>
-                <span>Sign up with Google</span>
-              </button>
+                  <div className="w-full space-y-2.5">
+                    {showPhone && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setError(
+                            'Mobile number sign-up is currently not working or not available. Please continue with Email, Google, or Facebook.'
+                          );
+                        }}
+                        className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
+                      >
+                        <Smartphone size={18} className="absolute left-5 text-neutral-200" />
+                        <span>Sign up with phone number</span>
+                      </button>
+                    )}
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleSocialSignup(signInWithFacebook)}
-                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
-              >
-                <span className="absolute left-5 flex items-center">
-                  <FacebookIcon />
-                </span>
-                <span>Sign up with Facebook</span>
-              </button>
+                    {showGoogle && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleSocialSignup(signInWithGoogle, 'google')}
+                        className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
+                      >
+                        <span className="absolute left-5 flex items-center">
+                          {busy && activeProvider === 'google' ? (
+                            <Loader2 size={18} className="animate-spin text-white" />
+                          ) : (
+                            <GoogleIcon />
+                          )}
+                        </span>
+                        <span>{busy && activeProvider === 'google' ? 'Authenticating...' : 'Sign up with Google'}</span>
+                      </button>
+                    )}
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  setError(
-                    'Apple sign-up is currently not working or not available. Please continue with Email, Google, or Facebook.'
-                  )
-                }
-                className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
-              >
-                <span className="absolute left-5 flex items-center">
-                  <AppleIcon />
-                </span>
-                <span>Sign up with Apple</span>
-              </button>
-            </div>
+                    {showFacebook && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleSocialSignup(signInWithFacebook, 'facebook')}
+                        className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
+                      >
+                        <span className="absolute left-5 flex items-center">
+                          {busy && activeProvider === 'facebook' ? (
+                            <Loader2 size={18} className="animate-spin text-white" />
+                          ) : (
+                            <FacebookIcon />
+                          )}
+                        </span>
+                        <span>{busy && activeProvider === 'facebook' ? 'Authenticating...' : 'Sign up with Facebook'}</span>
+                      </button>
+                    )}
+
+                    {showApple && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          setError(
+                            'Apple sign-up is currently not working or not available. Please continue with Email, Google, or Facebook.'
+                          )
+                        }
+                        className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
+                      >
+                        <span className="absolute left-5 flex items-center">
+                          <AppleIcon />
+                        </span>
+                        <span>Sign up with Apple</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
 
             <div className="mt-10 text-center space-y-1.5">
               <p className="text-sm text-neutral-400">Already have an account?</p>
@@ -663,31 +780,29 @@ function SignupPageContent() {
 
               <div className="space-y-2 text-xs">
                 <p className="font-bold text-white">Your password must contain at least</p>
-                {[
-                  { ok: passwordRules.hasLetter, label: '1 letter' },
-                  { ok: passwordRules.hasNumOrSpecial, label: '1 number or special character (example: # ? ! &)' },
-                  { ok: passwordRules.minLen, label: '8 characters' },
-                ].map((r) => (
-                  <div key={r.label} className="flex items-center gap-2 text-neutral-300">
+                {passwordEvaluation.items.map((r) => (
+                  <div key={r.key} className="flex items-center gap-2">
                     <span
-                      className={`w-3.5 h-3.5 rounded-full flex items-center justify-center border ${
+                      className={`w-3.5 h-3.5 rounded-full flex items-center justify-center border transition-colors ${
                         r.ok
                           ? 'bg-[#1ed760] border-[#1ed760] text-black'
-                          : 'border-neutral-500 text-transparent'
+                          : 'bg-rose-500/15 border-rose-500 text-rose-400'
                       }`}
                     >
-                      <Check size={10} strokeWidth={3} />
+                      {r.ok ? <Check size={10} strokeWidth={3} /> : <X size={9} strokeWidth={3} />}
                     </span>
-                    <span className={r.ok ? 'text-white' : 'text-neutral-400'}>{r.label}</span>
+                    <span className={r.ok ? 'text-[#1ed760]' : 'text-rose-400'}>{r.label}</span>
                   </div>
                 ))}
               </div>
 
               <button
                 type="submit"
-                className="w-full py-3.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black font-bold text-sm transition cursor-pointer"
+                disabled={busy}
+                className="w-full py-3.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black font-bold text-sm transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
               >
-                Next
+                {busy && <Loader2 size={16} className="animate-spin" />}
+                <span>Next</span>
               </button>
             </form>
           </div>

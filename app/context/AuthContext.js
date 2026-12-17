@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   deleteUser,
@@ -32,6 +32,11 @@ import {
 import { deleteDoc, doc } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from '../firebase';
 import { getUserProfile, saveUserProfile } from '../lib/music/firestoreClient';
+import {
+  DEFAULT_AUTH_SETTINGS,
+  evaluatePasswordRules,
+  normalizeAuthSettings,
+} from '../lib/auth/authSettings';
 
 const AuthContext = createContext(null);
 
@@ -66,14 +71,54 @@ function formatAuthError(err) {
       return 'This sign-in provider is already linked to your account.';
     case 'auth/credential-already-in-use':
       return 'This credential is already linked to another account.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with this email using a different sign-in method. Please sign in with that method first.';
     case 'auth/no-such-provider':
       return 'That sign-in method is not currently linked to your account.';
+    case 'auth/timeout':
+      return 'Authentication timed out. Please check your connection and try again.';
     default:
       return err?.message || 'Authentication failed. Please try again.';
   }
 }
 
+export function isProfileDetailsComplete(profile) {
+  if (!profile) return false;
+  if (profile.profileCompleted || profile.onboardingCompleted) return true;
+  return Boolean(profile.displayName && profile.dob?.year && profile.gender);
+}
+
+export function isOnboardingComplete(profile) {
+  return Boolean(profile?.onboardingCompleted);
+}
+
+export function resolvePostAuthRoute(profile, fallbackRedirect = '/musics') {
+  const safeRedirect =
+    typeof fallbackRedirect === 'string' &&
+    fallbackRedirect.startsWith('/') &&
+    !fallbackRedirect.startsWith('//') &&
+    fallbackRedirect !== '/login' &&
+    fallbackRedirect !== '/signup'
+      ? fallbackRedirect
+      : '/musics';
+
+  if (!isProfileDetailsComplete(profile)) {
+    return safeRedirect !== '/musics'
+      ? `/signup?step=details&redirect=${encodeURIComponent(safeRedirect)}`
+      : '/signup?step=details';
+  }
+  if (!isOnboardingComplete(profile)) {
+    return '/preferences';
+  }
+  return safeRedirect;
+}
+
 const TWA_ENV_STORAGE_KEY = 'gs_twa_env_v1';
+const REDIRECT_PENDING_KEY = 'gs_auth_redirect_pending_v1';
+const AUTH_SETTINGS_CACHE_KEY = 'gs_public_auth_settings_v1';
+const REDIRECT_TTL_MS = 2 * 60 * 1000;
+const POPUP_TIMEOUT_MS = 45000;
+const REDIRECT_RETURN_TIMEOUT_MS = 15000;
 
 function detectAndroidTwa() {
   if (typeof window === 'undefined') return false;
@@ -88,13 +133,83 @@ function detectAndroidTwa() {
   }
 }
 
-async function runPopupWithTwaRedirect(runPopup, runRedirect) {
-  if (detectAndroidTwa()) {
+function shouldPreferRedirectAuth() {
+  if (typeof window === 'undefined') return false;
+  if (detectAndroidTwa()) return true;
+  try {
+    if (window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone) {
+      return true;
+    }
+  } catch {}
+  const ua = window.navigator?.userAgent || '';
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+}
+
+function savePendingRedirectState(payload = {}) {
+  if (typeof window === 'undefined') return;
+  const serialized = JSON.stringify({ ...payload, startedAt: Date.now() });
+  try {
+    window.sessionStorage.setItem(REDIRECT_PENDING_KEY, serialized);
+  } catch {}
+  try {
+    window.localStorage.setItem(REDIRECT_PENDING_KEY, serialized);
+  } catch {}
+}
+
+function readPendingRedirectState() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw =
+      window.sessionStorage.getItem(REDIRECT_PENDING_KEY) ||
+      window.localStorage.getItem(REDIRECT_PENDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.startedAt || Date.now() - parsed.startedAt > REDIRECT_TTL_MS) {
+      clearPendingRedirectState();
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingRedirectState() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+  } catch {}
+  try {
+    window.localStorage.removeItem(REDIRECT_PENDING_KEY);
+  } catch {}
+}
+
+async function runPopupWithTimeout(runPopup, timeoutMs = POPUP_TIMEOUT_MS) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      runPopup(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error('Sign-in popup timed out. Please try again.');
+          err.code = 'auth/timeout';
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runPopupWithTwaRedirect(runPopup, runRedirect, redirectMeta = {}) {
+  if (shouldPreferRedirectAuth()) {
+    savePendingRedirectState(redirectMeta);
     await runRedirect();
     return { redirecting: true, result: null };
   }
   try {
-    const result = await runPopup();
+    const result = await runPopupWithTimeout(runPopup);
     return { redirecting: false, result };
   } catch (popupErr) {
     const code = popupErr?.code || '';
@@ -102,6 +217,7 @@ async function runPopupWithTwaRedirect(runPopup, runRedirect) {
       code === 'auth/popup-blocked' ||
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
+      savePendingRedirectState(redirectMeta);
       await runRedirect();
       return { redirecting: true, result: null };
     }
@@ -113,11 +229,49 @@ export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [redirectPending, setRedirectPending] = useState(false);
+  const [redirectTargetAfterAuth, setRedirectTargetAfterAuth] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authSettings, setAuthSettings] = useState(() => {
+    if (typeof window === 'undefined') return DEFAULT_AUTH_SETTINGS;
+    try {
+      const raw = window.localStorage.getItem(AUTH_SETTINGS_CACHE_KEY);
+      return raw ? normalizeAuthSettings(JSON.parse(raw)) : DEFAULT_AUTH_SETTINGS;
+    } catch {
+      return DEFAULT_AUTH_SETTINGS;
+    }
+  });
   const [, setAuthTick] = useState(0);
+  const emailAuthInFlightRef = useRef(false);
+  const providerAuthInFlightRef = useRef(false);
   const [isConfigured] = useState(() => {
     if (typeof window === 'undefined') return false;
     return isFirebaseConfigured();
   });
+
+  const clearAuthError = useCallback(() => setAuthError(''), []);
+
+  const refreshAuthSettings = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/settings', { cache: 'no-store' });
+      const data = await res.json();
+      if (data?.success && data?.settings) {
+        const normalized = normalizeAuthSettings(data.settings);
+        setAuthSettings(normalized);
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(AUTH_SETTINGS_CACHE_KEY, JSON.stringify(normalized));
+          } catch {}
+        }
+        return normalized;
+      }
+    } catch {}
+    return DEFAULT_AUTH_SETTINGS;
+  }, []);
+
+  useEffect(() => {
+    void refreshAuthSettings();
+  }, [refreshAuthSettings]);
 
   const loadProfileForUser = useCallback(async (fbUser) => {
     if (!fbUser?.uid) {
@@ -133,6 +287,7 @@ export function AuthProvider({ children }) {
         displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Music Listener',
         photoURL: fbUser.photoURL || '',
         providerId: fbUser.providerData?.[0]?.providerId || 'password',
+        linkedProviders: (fbUser.providerData || []).map((p) => p.providerId),
         profileCompleted: false,
         onboardingCompleted: false,
         createdAt: new Date().toISOString(),
@@ -150,38 +305,117 @@ export function AuthProvider({ children }) {
       return undefined;
     }
 
-    // Complete pending OAuth redirect logins (used in Android TWA / mobile standalone mode)
+    // Persist TWA environment early before SPA navigation replaces document.referrer
+    detectAndroidTwa();
+
+    let active = true;
+    let redirectDone = false;
+    let latestAuthUser = undefined;
+
+    const pendingFlag = readPendingRedirectState();
+    if (pendingFlag) {
+      setRedirectPending(true);
+      if (pendingFlag.redirectTo) {
+        setRedirectTargetAfterAuth(pendingFlag.redirectTo);
+      }
+    }
+
+    const redirectSafetyTimer = pendingFlag
+      ? setTimeout(() => {
+          if (!active) return;
+          clearPendingRedirectState();
+          setRedirectPending(false);
+          if (!auth?.currentUser) {
+            setAuthError(
+              'Google sign-in timed out before completing. Please try again or continue with Email & Password.'
+            );
+          }
+        }, REDIRECT_RETURN_TIMEOUT_MS)
+      : null;
+
+    const finalizeLoadingIfReady = () => {
+      if (!active) return;
+      if (redirectDone && latestAuthUser !== undefined) {
+        setLoading(false);
+      }
+    };
+
+    // Complete pending OAuth redirect logins BEFORE releasing loading gate
     getRedirectResult(auth)
       .then(async (cred) => {
-        if (!cred?.user) return;
-        if (typeof window !== 'undefined') {
-          try {
-            window.localStorage.removeItem(`gs_2fa_verified_${cred.user.uid}`);
-          } catch {}
+        if (!active) return;
+        if (cred?.user) {
+          clearPendingRedirectState();
+          setRedirectPending(false);
+          if (typeof window !== 'undefined') {
+            try {
+              window.localStorage.removeItem(`gs_2fa_verified_${cred.user.uid}`);
+            } catch {}
+          }
+          const existing = await getUserProfile(cred.user.uid);
+          const profile = existing
+            ? await saveUserProfile(cred.user.uid, {
+                linkedProviders: cred.user.providerData.map((p) => p.providerId),
+                photoURL: cred.user.photoURL || existing.photoURL || '',
+                email: cred.user.email || existing.email || '',
+              })
+            : await saveUserProfile(cred.user.uid, {
+                uid: cred.user.uid,
+                email: cred.user.email || '',
+                displayName: cred.user.displayName || cred.user.email?.split('@')[0] || 'Music Listener',
+                photoURL: cred.user.photoURL || '',
+                providerId: cred.user.providerData?.[0]?.providerId || 'google.com',
+                linkedProviders: cred.user.providerData.map((p) => p.providerId),
+                profileCompleted: false,
+                onboardingCompleted: false,
+                createdAt: new Date().toISOString(),
+              });
+          setCurrentUser(cred.user);
+          setUserProfile(profile);
+          setAuthTick((n) => n + 1);
+        } else if (pendingFlag && !auth.currentUser) {
+          clearPendingRedirectState();
+          setRedirectPending(false);
+          setAuthError(
+            'Authentication did not finish returning from Google. Please try again or continue with Email & Password.'
+          );
+        } else {
+          clearPendingRedirectState();
+          setRedirectPending(false);
         }
-        const saved = await saveUserProfile(cred.user.uid, {
-          linkedProviders: cred.user.providerData.map((p) => p.providerId),
-          photoURL: cred.user.photoURL || undefined,
-        });
-        setUserProfile(saved);
-        setAuthTick((n) => n + 1);
       })
-      .catch(() => {
-        // Ignore stale or empty redirect state
+      .catch((err) => {
+        if (!active) return;
+        clearPendingRedirectState();
+        setRedirectPending(false);
+        setAuthError(formatAuthError(err));
+      })
+      .finally(() => {
+        redirectDone = true;
+        if (redirectSafetyTimer) clearTimeout(redirectSafetyTimer);
+        finalizeLoadingIfReady();
       });
 
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active) return;
+      latestAuthUser = fbUser || null;
       if (fbUser) {
         setCurrentUser(fbUser);
         await loadProfileForUser(fbUser);
+        clearPendingRedirectState();
+        setRedirectPending(false);
       } else {
         setCurrentUser(null);
         setUserProfile(null);
       }
-      setLoading(false);
+      finalizeLoadingIfReady();
     });
 
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      if (redirectSafetyTimer) clearTimeout(redirectSafetyTimer);
+      unsubscribe();
+    };
   }, [loadProfileForUser]);
 
   const refreshUserProfile = useCallback(async () => {
@@ -215,11 +449,102 @@ export function AuthProvider({ children }) {
         } catch {}
       }
       const profile = await loadProfileForUser(cred.user);
-      return { user: cred.user, profile };
+      return { user: cred.user, profile, isNewUser: false };
     } catch (err) {
       throw new Error(formatAuthError(err));
     }
   }, [loadProfileForUser]);
+
+  /**
+   * Unified Email/Password authentication used by both Sign In and Sign Up.
+   * 1. Attempts signInWithEmailAndPassword first so existing accounts always verify password.
+   * 2. Only creates a new account if sign-in fails with user-not-found / invalid-credential
+   *    AND createUserWithEmailAndPassword confirms the email is not already registered.
+   * Never bypasses password verification for existing emails.
+   */
+  const authenticateWithEmail = useCallback(
+    async ({ email, password, validateNewPassword = false }) => {
+      if (!auth) throw new Error('Firebase Authentication is not configured.');
+      const cleanEmail = (email || '').trim();
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        throw new Error('Please enter a valid email address.');
+      }
+      if (!password) {
+        throw new Error('Please enter your password.');
+      }
+      if (emailAuthInFlightRef.current) {
+        throw new Error('Authentication already in progress. Please wait.');
+      }
+
+      emailAuthInFlightRef.current = true;
+      setAuthError('');
+      try {
+        try {
+          const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+          if (typeof window !== 'undefined') {
+            try {
+              window.localStorage.removeItem(`gs_2fa_verified_${cred.user.uid}`);
+            } catch {}
+          }
+          const profile = await loadProfileForUser(cred.user);
+          return { user: cred.user, profile, isNewUser: false };
+        } catch (signInErr) {
+          const code = signInErr?.code || '';
+          if (code === 'auth/wrong-password') {
+            throw new Error('Incorrect email or password. Please check your credentials and try again.');
+          }
+          if (code !== 'auth/user-not-found' && code !== 'auth/invalid-credential') {
+            throw signInErr;
+          }
+
+          if (validateNewPassword) {
+            const evalRes = evaluatePasswordRules(password, authSettings.passwordRules);
+            if (!evalRes.allOk) {
+              throw new Error(
+                'Incorrect password for an existing account, or meet all password requirements below to create a new account.'
+              );
+            }
+          } else if (password.length < 6) {
+            throw new Error(
+              'Incorrect email or password. New accounts require at least 6 characters.'
+            );
+          }
+
+          try {
+            const newCred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+            const defaultName = cleanEmail.split('@')[0] || 'Music Listener';
+            await updateProfile(newCred.user, { displayName: defaultName }).catch(() => {});
+            const profile = await saveUserProfile(newCred.user.uid, {
+              uid: newCred.user.uid,
+              email: newCred.user.email || cleanEmail,
+              displayName: defaultName,
+              photoURL: newCred.user.photoURL || '',
+              providerId: 'password',
+              linkedProviders: ['password'],
+              profileCompleted: false,
+              onboardingCompleted: false,
+              createdAt: new Date().toISOString(),
+            });
+            setCurrentUser(newCred.user);
+            setUserProfile(profile);
+            return { user: newCred.user, profile, isNewUser: true };
+          } catch (createErr) {
+            if (createErr?.code === 'auth/email-already-in-use') {
+              throw new Error(
+                'Incorrect password for this existing account. If you normally sign in with Google or Facebook, please continue with that provider.'
+              );
+            }
+            throw createErr;
+          }
+        }
+      } catch (err) {
+        throw new Error(formatAuthError(err));
+      } finally {
+        emailAuthInFlightRef.current = false;
+      }
+    },
+    [loadProfileForUser, authSettings.passwordRules]
+  );
 
   const signUpWithEmail = useCallback(
     async ({
@@ -270,8 +595,13 @@ export function AuthProvider({ children }) {
   );
 
   const signInWithProvider = useCallback(
-    async (providerName) => {
+    async (providerName, { redirectTo = '/musics' } = {}) => {
       if (!auth) throw new Error('Firebase Authentication is not configured.');
+      if (providerAuthInFlightRef.current) {
+        return { redirecting: false, ignoredDuplicate: true };
+      }
+      providerAuthInFlightRef.current = true;
+      setAuthError('');
       try {
         let provider;
         if (providerName === 'google') {
@@ -286,7 +616,8 @@ export function AuthProvider({ children }) {
         }
         const authFlow = await runPopupWithTwaRedirect(
           () => signInWithPopup(auth, provider),
-          () => signInWithRedirect(auth, provider)
+          () => signInWithRedirect(auth, provider),
+          { provider: providerName, redirectTo }
         );
         if (authFlow.redirecting) return { redirecting: true };
         const cred = authFlow.result;
@@ -296,22 +627,30 @@ export function AuthProvider({ children }) {
           } catch {}
         }
         const existing = await getUserProfile(cred.user.uid);
-        const profile =
-          existing ||
-          (await saveUserProfile(cred.user.uid, {
-            uid: cred.user.uid,
-            email: cred.user.email || '',
-            displayName: cred.user.displayName || cred.user.email?.split('@')[0] || 'Music Listener',
-            photoURL: cred.user.photoURL || '',
-            providerId: cred.user.providerData?.[0]?.providerId || providerName,
-            profileCompleted: false,
-            onboardingCompleted: false,
-            createdAt: new Date().toISOString(),
-          }));
+        const profile = existing
+          ? await saveUserProfile(cred.user.uid, {
+              linkedProviders: cred.user.providerData.map((p) => p.providerId),
+              photoURL: cred.user.photoURL || existing.photoURL || '',
+              email: cred.user.email || existing.email || '',
+            })
+          : await saveUserProfile(cred.user.uid, {
+              uid: cred.user.uid,
+              email: cred.user.email || '',
+              displayName: cred.user.displayName || cred.user.email?.split('@')[0] || 'Music Listener',
+              photoURL: cred.user.photoURL || '',
+              providerId: cred.user.providerData?.[0]?.providerId || providerName,
+              linkedProviders: cred.user.providerData.map((p) => p.providerId),
+              profileCompleted: false,
+              onboardingCompleted: false,
+              createdAt: new Date().toISOString(),
+            });
+        setCurrentUser(cred.user);
         setUserProfile(profile);
         return { user: cred.user, profile };
       } catch (err) {
         throw new Error(formatAuthError(err));
+      } finally {
+        providerAuthInFlightRef.current = false;
       }
     },
     []
@@ -522,12 +861,19 @@ export function AuthProvider({ children }) {
     currentUser,
     userProfile,
     loading,
+    redirectPending,
+    redirectTargetAfterAuth,
+    authError,
+    authSettings,
+    refreshAuthSettings,
+    clearAuthError,
     isConfigured,
+    authenticateWithEmail,
     signInWithEmail,
     signUpWithEmail,
-    signInWithGoogle: () => signInWithProvider('google'),
-    signInWithFacebook: () => signInWithProvider('facebook'),
-    signInWithApple: () => signInWithProvider('apple'),
+    signInWithGoogle: (opts) => signInWithProvider('google', opts),
+    signInWithFacebook: (opts) => signInWithProvider('facebook', opts),
+    signInWithApple: (opts) => signInWithProvider('apple', opts),
     createRecaptchaVerifier,
     sendPhoneOtp,
     sendPasswordReset,

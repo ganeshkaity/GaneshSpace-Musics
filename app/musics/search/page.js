@@ -24,6 +24,8 @@ import { formatCompactCount } from '../../lib/music/matchers';
 import MusicNavbar from '../../components/music/MusicNavbar';
 import SearchSuggestionsDropdown, { useSearchAutocomplete } from '../../components/music/SearchSuggestionsDropdown';
 import VoiceSearchModal from '../../components/music/VoiceSearchModal';
+import AnimatedSearchPlaceholder from '../../components/music/AnimatedSearchPlaceholder';
+import { useTrendingPlaceholderTitles } from '../../lib/music/useTrendingPlaceholderTitles';
 import TrackRow from '../../components/music/cards/TrackRow';
 import AlbumCard from '../../components/music/cards/AlbumCard';
 import ArtistCircleCard from '../../components/music/cards/ArtistCircleCard';
@@ -87,6 +89,14 @@ function MusicSearchContent() {
   const [loading, setLoading] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+
+  const { currentTitle: trendingPlaceholderTitle, activeIndex: trendingPlaceholderIdx } =
+    useTrendingPlaceholderTitles({
+      language: settings?.preferredLanguage || 'hindi',
+      artworkSource: settings?.artworkSource || 'jiosaavn',
+      isTyping: Boolean(query.trim().length > 0),
+      intervalMs: 2300,
+    });
 
   const searchInputRef = useRef(null);
 
@@ -242,8 +252,16 @@ function MusicSearchContent() {
                     setQuery(e.target.value);
                     if (!e.target.value.trim()) router.replace('/musics/search');
                   }}
-                  placeholder="Search songs, artists, albums, playlists..."
+                  placeholder={
+                    trendingPlaceholderTitle ? '' : 'Search songs, artists, albums, playlists...'
+                  }
                   className="w-full pl-11 pr-10 py-3.5 rounded-full bg-black/35 hover:bg-black/45 focus:bg-black/60 border border-[#1ed760]/35 focus:border-[#1ed760] shadow-[0_10px_30px_rgba(0,0,0,0.35)] text-sm text-white placeholder-neutral-300/70 focus:outline-none transition-all backdrop-blur-md"
+                />
+                <AnimatedSearchPlaceholder
+                  title={trendingPlaceholderTitle}
+                  activeIndex={trendingPlaceholderIdx}
+                  visible={!query && Boolean(trendingPlaceholderTitle)}
+                  className="left-11 right-10 h-6 text-sm text-neutral-300/70"
                 />
                 {query ? (
                   <button

@@ -89,6 +89,11 @@ function setCachedHomeFeed(cacheKey, data) {
     .slice(-5);
   entries.push([cacheKey, entry]);
   writeStorageJson(HOME_CACHE_STORAGE_KEY, Object.fromEntries(entries));
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('gs_musics_home_feed_updated', { detail: { cacheKey, data } }));
+    } catch {}
+  }
 }
 
 function getCachedRecFeed(uid, cacheKey) {

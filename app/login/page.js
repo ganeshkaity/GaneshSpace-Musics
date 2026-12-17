@@ -13,7 +13,7 @@ import {
   CheckCircle2,
   Download,
 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { resolvePostAuthRoute, useAuth } from '../context/AuthContext';
 import { usePwaInstall } from '../context/PwaInstallContext';
 import BrandLogo from '../components/music/BrandLogo';
 
@@ -69,7 +69,12 @@ function LoginPageContent() {
     currentUser,
     userProfile,
     loading: authLoading,
-    signInWithEmail,
+    redirectPending,
+    redirectTargetAfterAuth,
+    authError,
+    authSettings,
+    clearAuthError,
+    authenticateWithEmail,
     signInWithGoogle,
     signInWithFacebook,
     signInWithApple,
@@ -93,8 +98,15 @@ function LoginPageContent() {
   const [otpAutoSentForUid, setOtpAutoSentForUid] = useState('');
 
   const [busy, setBusy] = useState(false);
+  const [activeProvider, setActiveProvider] = useState('');
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+
+  useEffect(() => {
+    if (authError) {
+      setError(authError);
+    }
+  }, [authError]);
 
   const requestLogin2FAOtp = async (targetEmail) => {
     const res = await fetch('/api/auth/otp', {
@@ -115,7 +127,7 @@ function LoginPageContent() {
   };
 
   useEffect(() => {
-    if (authLoading || !currentUser || userProfile === null) return;
+    if (authLoading || redirectPending || !currentUser || userProfile === null) return;
     let verified2FA = false;
     if (typeof window !== 'undefined') {
       try {
@@ -138,12 +150,8 @@ function LoginPageContent() {
       return;
     }
 
-    if (!userProfile.onboardingCompleted) {
-      router.replace('/preferences');
-    } else {
-      router.replace(redirectTarget.startsWith('/') ? redirectTarget : '/musics');
-    }
-  }, [authLoading, currentUser, userProfile, router, redirectTarget, email, otpAutoSentForUid]);
+    router.replace(resolvePostAuthRoute(userProfile, redirectTargetAfterAuth || redirectTarget));
+  }, [authLoading, redirectPending, currentUser, userProfile, router, redirectTarget, redirectTargetAfterAuth, email, otpAutoSentForUid]);
 
   const handleEmailContinue = (e) => {
     e.preventDefault();
@@ -161,13 +169,14 @@ function LoginPageContent() {
     e.preventDefault();
     setError('');
     setInfoMsg('');
+    clearAuthError?.();
     if (!password) {
       setError('Please enter your password.');
       return;
     }
     setBusy(true);
     try {
-      const { user, profile } = await signInWithEmail(email, password);
+      const { user, profile } = await authenticateWithEmail({ email, password });
       if (profile?.twoFactorEnabled) {
         const targetEmail = (profile.email || user.email || email).trim();
         setOtpAutoSentForUid(user.uid);
@@ -177,11 +186,7 @@ function LoginPageContent() {
         await requestLogin2FAOtp(targetEmail);
         return;
       }
-      if (!profile?.onboardingCompleted) {
-        router.replace('/preferences');
-      } else {
-        router.replace(redirectTarget.startsWith('/') ? redirectTarget : '/musics');
-      }
+      router.replace(resolvePostAuthRoute(profile, redirectTarget));
     } catch (err) {
       setError(err?.message || 'Sign in failed.');
     } finally {
@@ -189,13 +194,24 @@ function LoginPageContent() {
     }
   };
 
-  const handleSocialLogin = async (fn) => {
+  const handleSocialLogin = async (fn, providerName = 'google') => {
     setError('');
     setInfoMsg('');
+    clearAuthError?.();
+    setActiveProvider(providerName);
     setBusy(true);
+    let redirectTimeout = null;
     try {
-      const res = await fn();
-      if (!res || res.redirecting) return;
+      const res = await fn({ redirectTo: redirectTarget });
+      if (!res || res.ignoredDuplicate) return;
+      if (res.redirecting) {
+        redirectTimeout = setTimeout(() => {
+          setBusy(false);
+          setActiveProvider('');
+          setError('Authentication redirect timed out. Please try again.');
+        }, 15000);
+        return;
+      }
       const { user, profile } = res;
       if (profile?.twoFactorEnabled) {
         const targetEmail = (profile.email || user.email || '').trim();
@@ -208,15 +224,14 @@ function LoginPageContent() {
         }
         return;
       }
-      if (!profile?.onboardingCompleted) {
-        router.replace('/preferences');
-      } else {
-        router.replace(redirectTarget.startsWith('/') ? redirectTarget : '/musics');
-      }
+      router.replace(resolvePostAuthRoute(profile, redirectTarget));
     } catch (err) {
       setError(err?.message || 'Could not sign in with selected provider.');
     } finally {
-      setBusy(false);
+      if (!redirectTimeout) {
+        setBusy(false);
+        setActiveProvider('');
+      }
     }
   };
 
@@ -251,11 +266,7 @@ function LoginPageContent() {
           );
         } catch {}
       }
-      if (!userProfile?.onboardingCompleted) {
-        router.replace('/preferences');
-      } else {
-        router.replace(redirectTarget.startsWith('/') ? redirectTarget : '/musics');
-      }
+      router.replace(resolvePostAuthRoute(userProfile, redirectTarget));
     } catch (err) {
       setError(err?.message || '2FA verification failed.');
     } finally {
@@ -316,6 +327,15 @@ function LoginPageContent() {
       setBusy(false);
     }
   };
+
+  if (redirectPending) {
+    return (
+      <div className="min-h-screen bg-[#121212] flex flex-col items-center justify-center gap-3 text-white">
+        <Loader2 size={26} className="text-[#1ed760] animate-spin" />
+        <p className="text-xs font-medium text-neutral-300">Completing sign-in...</p>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#121212] text-white flex flex-col justify-between px-4 py-8 sm:py-12">
@@ -634,67 +654,97 @@ function LoginPageContent() {
           </div>
         )}
 
-        {/* Divider */}
-        <div className="my-5 text-xs font-bold text-neutral-300">or</div>
+        {(() => {
+          const m = authSettings?.methods || {};
+          const showPhone = Boolean(m.phone);
+          const showGoogle = Boolean(m.google);
+          const showFacebook = Boolean(m.facebook);
+          const showApple = Boolean(m.apple);
+          const hasOptionalMethods = showPhone || showGoogle || showFacebook || showApple;
+          if (!hasOptionalMethods) return null;
 
-        {/* Social Auth Buttons (Spotify stacked pill layout) */}
-        <div className="w-full space-y-2.5">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setInfoMsg('');
-              setError(
-                'Mobile number sign-in is currently not working or not available. Please continue with Email, Google, or Facebook.'
-              );
-            }}
-            className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
-          >
-            <Smartphone size={18} className="absolute left-5 text-neutral-200" />
-            <span>Continue with phone number</span>
-          </button>
+          return (
+            <>
+              {/* Divider */}
+              <div className="my-5 text-xs font-bold text-neutral-300">or</div>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => handleSocialLogin(signInWithGoogle)}
-            className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
-          >
-            <span className="absolute left-5 flex items-center">
-              <GoogleIcon />
-            </span>
-            <span>Continue with Google</span>
-          </button>
+              {/* Social Auth Buttons (Spotify stacked pill layout) */}
+              <div className="w-full space-y-2.5">
+                {showPhone && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setInfoMsg('');
+                      setError(
+                        'Mobile number sign-in is currently not working or not available. Please continue with Email, Google, or Facebook.'
+                      );
+                    }}
+                    className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
+                  >
+                    <Smartphone size={18} className="absolute left-5 text-neutral-200" />
+                    <span>Continue with phone number</span>
+                  </button>
+                )}
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => handleSocialLogin(signInWithFacebook)}
-            className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
-          >
-            <span className="absolute left-5 flex items-center">
-              <FacebookIcon />
-            </span>
-            <span>Continue with Facebook</span>
-          </button>
+                {showGoogle && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleSocialLogin(signInWithGoogle, 'google')}
+                    className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
+                  >
+                    <span className="absolute left-5 flex items-center">
+                      {busy && activeProvider === 'google' ? (
+                        <Loader2 size={18} className="animate-spin text-white" />
+                      ) : (
+                        <GoogleIcon />
+                      )}
+                    </span>
+                    <span>{busy && activeProvider === 'google' ? 'Authenticating...' : 'Continue with Google'}</span>
+                  </button>
+                )}
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setInfoMsg('');
-              setError(
-                'Apple sign-in is currently not working or not available. Please continue with Email, Google, or Facebook.'
-              );
-            }}
-            className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
-          >
-            <span className="absolute left-5 flex items-center">
-              <AppleIcon />
-            </span>
-            <span>Continue with Apple</span>
-          </button>
-        </div>
+                {showFacebook && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleSocialLogin(signInWithFacebook, 'facebook')}
+                    className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
+                  >
+                    <span className="absolute left-5 flex items-center">
+                      {busy && activeProvider === 'facebook' ? (
+                        <Loader2 size={18} className="animate-spin text-white" />
+                      ) : (
+                        <FacebookIcon />
+                      )}
+                    </span>
+                    <span>{busy && activeProvider === 'facebook' ? 'Authenticating...' : 'Continue with Facebook'}</span>
+                  </button>
+                )}
+
+                {showApple && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setInfoMsg('');
+                      setError(
+                        'Apple sign-in is currently not working or not available. Please continue with Email, Google, or Facebook.'
+                      );
+                    }}
+                    className="w-full relative py-3 px-5 rounded-full border border-[#727272] hover:border-white text-sm font-bold text-white flex items-center justify-center transition cursor-pointer disabled:opacity-60"
+                  >
+                    <span className="absolute left-5 flex items-center">
+                      <AppleIcon />
+                    </span>
+                    <span>Continue with Apple</span>
+                  </button>
+                )}
+              </div>
+            </>
+          );
+        })()}
 
         {/* Footer Switch */}
         <div className="mt-10 text-center space-y-1.5">
