@@ -319,7 +319,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
         </div>
 
         {/* CENTER (Desktop): Clean Underline Tab Bar + Glass Search */}
-        <div className="hidden md:flex items-center gap-6 flex-1 max-w-3xl">
+        <div className="hidden md:flex items-center gap-6 flex-1 min-w-0 justify-end">
           <nav aria-label="Music Sections" className="flex items-center gap-5 shrink-0 h-14">
             <Link
               href="/musics"
@@ -357,7 +357,7 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
           </nav>
 
           {!isSearchPage ? (
-            <div className="flex-1 max-w-md">{renderSearchForm(false)}</div>
+            <div className="flex-1 max-w-md min-w-0">{renderSearchForm(false)}</div>
           ) : (
             <button
               type="button"
@@ -395,37 +395,6 @@ export default function MusicNavbar({ initialQuery = '', onOpenSearchFocus }) {
           </button>
 
           {/* Desktop Quick Actions (hidden on mobile < md) */}
-          {currentTrack && (
-            <button
-              type="button"
-              onClick={() => setIsExpanded(true)}
-              className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#1ed760]/15 hover:bg-[#1ed760]/25 backdrop-blur-md border border-[#1ed760]/35 text-[#1ed760] text-xs font-bold cursor-pointer transition"
-              title="Open Player"
-            >
-              <span className="flex items-end gap-[2px] h-3.5 w-3.5 justify-center shrink-0" aria-hidden="true">
-                {[0, 1, 2].map((barIdx) => (
-                  <span
-                    key={barIdx}
-                    className="w-[3px] rounded-full bg-[#1ed760] origin-bottom transition-all"
-                    style={{
-                      height: isPlaying ? `${barIdx === 1 ? 13 : 9}px` : `${barIdx === 1 ? 8 : 5}px`,
-                      animation: isPlaying
-                        ? `gsNavPlayingBar ${0.5 + barIdx * 0.14}s ease-in-out ${(barIdx * 0.12).toFixed(2)}s infinite alternate`
-                        : 'none',
-                    }}
-                  />
-                ))}
-              </span>
-              <style>{`
-                @keyframes gsNavPlayingBar {
-                  0% { transform: scaleY(0.35); }
-                  100% { transform: scaleY(1); }
-                }
-              `}</style>
-              <span className="max-w-[120px] truncate">{currentTrack.title}</span>
-            </button>
-          )}
-
           {isMusicHome && installReady && !isInstalled && (
             <Link
               href="/install-app"

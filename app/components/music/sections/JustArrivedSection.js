@@ -319,7 +319,7 @@ export default function JustArrivedSection() {
 
       <HorizontalScrollWrapper
         scrollRef={scrollRef}
-        className="flex gap-2.5 overflow-x-auto no-scrollbar smooth-scroll-gpu pb-2 -mx-1 px-1"
+        className="flex gap-2.5 overflow-x-auto no-scrollbar smooth-scroll-gpu -mx-1 px-1"
       >
         {loading
           ? Array.from({ length: 5 }).map((_, idx) => (
@@ -339,7 +339,7 @@ export default function JustArrivedSection() {
                 <div
                   key={`just-arrived-${card.language}`}
                   style={{ background: cardBg }}
-                  className="w-[84vw] sm:w-[345px] md:w-[365px] shrink-0 rounded-lg p-4 sm:p-5 shadow-xl flex flex-col justify-between transition-[background] duration-500"
+                  className="w-[84vw] sm:w-[345px] md:w-[365px] shrink-0 rounded-lg p-4 sm:p-5 flex flex-col justify-between transition-[background] duration-500"
                 >
                   {/* Card Header: Language Name + View All */}
                   <div className="flex items-center justify-between gap-3 mb-4">
@@ -474,7 +474,7 @@ export default function JustArrivedSection() {
                             playAlbumOrPlaylist(card.songs);
                           }
                         }}
-                        className="w-11 h-11 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black flex items-center justify-center shadow-[0_8px_22px_rgba(30,215,96,0.35)] transition active:scale-95 cursor-pointer"
+                        className="w-11 h-11 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black flex items-center justify-center shadow-[0_4px_12px_rgba(30,215,96,0.28)] transition active:scale-95 cursor-pointer"
                         title={isCardPlaying && isPlaying ? 'Pause' : `Play ${card.label} releases`}
                         aria-label={isCardPlaying && isPlaying ? 'Pause' : `Play ${card.label} latest releases`}
                       >
