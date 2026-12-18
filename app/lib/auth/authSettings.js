@@ -1,3 +1,6 @@
+export const DEFAULT_APK_DOWNLOAD_URL =
+  'https://github.com/ganeshkaity/GaneshSpace-Musics/releases/download/v1.2-renamed/GS_Music.apk';
+
 export const DEFAULT_AUTH_SETTINGS = {
   methods: {
     email: true, // Mandatory: cannot be opted out
@@ -15,7 +18,24 @@ export const DEFAULT_AUTH_SETTINGS = {
     requireSpecialChar: false,
     requireNumberOrSpecial: true,
   },
+  apkDownloadUrl: DEFAULT_APK_DOWNLOAD_URL,
 };
+
+export function isValidApkDownloadUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeApkDownloadUrl(rawUrl) {
+  return isValidApkDownloadUrl(rawUrl) ? rawUrl.trim() : DEFAULT_APK_DOWNLOAD_URL;
+}
 
 export function normalizeAuthSettings(raw = {}) {
   const m = raw?.methods && typeof raw.methods === 'object' ? raw.methods : {};
@@ -62,6 +82,7 @@ export function normalizeAuthSettings(raw = {}) {
           ? p.requireNumberOrSpecial
           : DEFAULT_AUTH_SETTINGS.passwordRules.requireNumberOrSpecial,
     },
+    apkDownloadUrl: normalizeApkDownloadUrl(raw?.apkDownloadUrl),
   };
 }
 

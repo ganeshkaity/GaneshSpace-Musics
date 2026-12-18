@@ -1,13 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Lock, RefreshCw, Save } from 'lucide-react';
+import { Check, ExternalLink, Lock, RefreshCw, Save } from 'lucide-react';
 import AdminGuard from '../../components/admin/AdminGuard';
 import AdminShell from '../../components/admin/AdminShell';
 import { AdminRowsSkeleton } from '../../components/admin/AdminSkeletons';
 import { adminFetch, formatAdminDate } from '../../lib/admin/adminClient';
 import {
+  DEFAULT_APK_DOWNLOAD_URL,
   DEFAULT_AUTH_SETTINGS,
+  isValidApkDownloadUrl,
   normalizeAuthSettings,
 } from '../../lib/auth/authSettings';
 import { useAuth } from '../../context/AuthContext';
@@ -140,14 +142,28 @@ export default function AdminSettingsPage() {
     }));
   };
 
+  const handleApkUrlChange = (val) => {
+    setSettings((prev) => ({
+      ...prev,
+      apkDownloadUrl: val,
+    }));
+  };
+
   const handleSave = async (e) => {
     if (e?.preventDefault) e.preventDefault();
     setSaving(true);
     setMessage('');
     setError('');
     try {
+      const trimmedApkUrl = String(settings.apkDownloadUrl || '').trim();
+      if (trimmedApkUrl && !isValidApkDownloadUrl(trimmedApkUrl)) {
+        setError('Please enter a valid http:// or https:// APK download link.');
+        setSaving(false);
+        return;
+      }
       const payload = normalizeAuthSettings({
         ...settings,
+        apkDownloadUrl: trimmedApkUrl || DEFAULT_APK_DOWNLOAD_URL,
         passwordRules: {
           ...settings.passwordRules,
           minLength: Math.max(6, Math.min(64, Number(settings.passwordRules.minLength) || 8)),
@@ -161,9 +177,9 @@ export default function AdminSettingsPage() {
       setUpdatedAt(res.updatedAt || new Date().toISOString());
       setUpdatedBy(res.updatedBy || '');
       await refreshAuthSettings?.();
-      setMessage('Authentication & password rules saved and synced to Sign In / Sign Up pages.');
+      setMessage('Settings saved and synced to Sign In / Sign Up and Download pages.');
     } catch (err) {
-      setError(err?.message || 'Failed to save authentication settings.');
+      setError(err?.message || 'Failed to save settings.');
     } finally {
       setSaving(false);
     }
@@ -179,7 +195,7 @@ export default function AdminSettingsPage() {
     <AdminGuard>
       <AdminShell
         title="Setting"
-        subtitle="Configure Sign In / Sign Up authentication providers and live password validation rules"
+        subtitle="Configure authentication providers, password rules, and the APK download link"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -348,6 +364,71 @@ export default function AdminSettingsPage() {
                     </label>
                   );
                 })}
+              </div>
+            </section>
+
+            {/* 3. APK Download Link */}
+            <section className="space-y-3">
+              <div className="border-b border-white/10 pb-2.5">
+                <h2 className="text-sm sm:text-base font-bold text-white">
+                  APK Download link
+                </h2>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Edit the direct Android APK URL used by the Install button on the Download page (<code className="font-mono text-neutral-300">/install-app</code>) and manual fallback link (<code className="font-mono text-neutral-300">/success</code>).
+                </p>
+              </div>
+
+              <div className="py-3.5 space-y-2.5">
+                <label
+                  htmlFor="admin-apk-download-url"
+                  className="text-sm font-semibold text-white block"
+                >
+                  Download URL
+                </label>
+
+                <input
+                  id="admin-apk-download-url"
+                  type="url"
+                  value={settings.apkDownloadUrl ?? ''}
+                  onChange={(e) => handleApkUrlChange(e.target.value)}
+                  placeholder={DEFAULT_APK_DOWNLOAD_URL}
+                  className="w-full px-3 py-2 bg-[#121212] border border-white/20 focus:border-[#1ed760] text-xs sm:text-sm font-mono text-white placeholder:text-neutral-600 focus:outline-none"
+                />
+
+                {settings.apkDownloadUrl?.trim() &&
+                  !isValidApkDownloadUrl(settings.apkDownloadUrl) && (
+                    <p className="text-xs text-rose-400">
+                      Enter a valid URL starting with http:// or https://.
+                    </p>
+                  )}
+
+                <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
+                  {isValidApkDownloadUrl(settings.apkDownloadUrl) && (
+                    <a
+                      href={settings.apkDownloadUrl.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[#1ed760] hover:underline font-semibold"
+                    >
+                      <ExternalLink size={12} />
+                      <span>Test current link</span>
+                    </a>
+                  )}
+
+                  {String(settings.apkDownloadUrl || '').trim() !== DEFAULT_APK_DOWNLOAD_URL && (
+                    <button
+                      type="button"
+                      onClick={() => handleApkUrlChange(DEFAULT_APK_DOWNLOAD_URL)}
+                      className="text-neutral-400 hover:text-white underline underline-offset-4 cursor-pointer"
+                    >
+                      Use default release URL
+                    </button>
+                  )}
+
+                  <span className="text-neutral-500">
+                    Leave empty to restore the default release link when saving.
+                  </span>
+                </div>
               </div>
             </section>
 

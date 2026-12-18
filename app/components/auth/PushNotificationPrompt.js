@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Bell, Loader2, Music2, X } from 'lucide-react';
+import { Bell, Loader2, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { getCookieConsentState } from './CookieConsentBanner';
 import {
@@ -151,25 +151,20 @@ export default function PushNotificationPrompt() {
 }
 
 /**
- * Mounted globally in root layout to show foreground FCM push banners & trigger random push heartbeat checks.
+ * Mounted globally in root layout to deliver foreground FCM push notifications
+ * to the native OS/mobile notification tray and trigger scheduled push heartbeat checks.
  */
 export function PushNotificationRuntime() {
   const { currentUser } = useAuth();
   const uid = currentUser?.uid || '';
-  const [toast, setToast] = useState(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
     let unsubscribe = () => {};
-    let hideTimer = null;
 
     const presentForegroundPush = async ({ title, body, image, url, tag }) => {
-      setToast({ title, body, image, url });
-      if (hideTimer) clearTimeout(hideTimer);
-      hideTimer = setTimeout(() => setToast(null), 9000);
-
-      // Also display in native OS/mobile notification tray when tab is open in foreground
+      // Display strictly in the native OS/mobile push notification tray (no in-app modal/toast)
       try {
         if ('Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
           const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
@@ -255,7 +250,6 @@ export function PushNotificationRuntime() {
 
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe();
-      if (hideTimer) clearTimeout(hideTimer);
       clearTimeout(initTimer);
       clearInterval(interval);
       window.removeEventListener('online', onOnlineReconnect);
@@ -264,34 +258,5 @@ export function PushNotificationRuntime() {
     };
   }, [uid]);
 
-  if (!toast) return null;
-
-  return (
-    <div className="fixed top-4 right-4 left-4 sm:left-auto sm:w-96 z-[240] bg-[#161a17] border border-[#1ed760]/40 rounded-xl shadow-2xl overflow-hidden">
-      {toast.image && (
-        <Link href={toast.url || '/musics'} onClick={() => setToast(null)} className="block">
-          <img src={toast.image} alt={toast.title} className="w-full h-36 object-cover" />
-        </Link>
-      )}
-      <div className="p-3.5 flex items-start gap-3">
-        <span className="w-8 h-8 rounded-lg bg-[#1ed760]/15 text-[#1ed760] flex items-center justify-center shrink-0 mt-0.5">
-          <Music2 size={16} />
-        </span>
-        <Link href={toast.url || '/musics'} onClick={() => setToast(null)} className="flex-1 min-w-0">
-          <p className="text-xs font-bold text-white truncate">{toast.title}</p>
-          {toast.body && (
-            <p className="text-[11px] text-neutral-300 mt-0.5 line-clamp-2">{toast.body}</p>
-          )}
-        </Link>
-        <button
-          type="button"
-          onClick={() => setToast(null)}
-          className="p-1 rounded text-neutral-400 hover:text-white cursor-pointer"
-          aria-label="Close notification"
-        >
-          <X size={14} />
-        </button>
-      </div>
-    </div>
-  );
+  return null;
 }

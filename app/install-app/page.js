@@ -16,9 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import BrandLogo from '../components/music/BrandLogo';
-
-const APK_DOWNLOAD_URL =
-  'https://github.com/ganeshkaity/GaneshSpace-Musics/releases/download/v1.2-renamed/GS_Music.apk';
+import {
+  DEFAULT_APK_DOWNLOAD_URL,
+  normalizeApkDownloadUrl,
+} from '../lib/auth/authSettings';
 
 const PREVIEW_SCREENSHOTS = [
   {
@@ -82,11 +83,26 @@ export default function InstallAppPage() {
   const router = useRouter();
   const galleryRef = useRef(null);
   const [installing, setInstalling] = useState(false);
+  const [apkDownloadUrl, setApkDownloadUrl] = useState(DEFAULT_APK_DOWNLOAD_URL);
   const [shareState, setShareState] = useState('idle');
   const [lightboxIndex, setLightboxIndex] = useState(null);
 
   useEffect(() => {
     document.title = 'Install GaneshSpace Music — Android App';
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/settings', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.settings?.apkDownloadUrl) return;
+        setApkDownloadUrl(normalizeApkDownloadUrl(data.settings.apkDownloadUrl));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleInstallClick = () => {
@@ -95,7 +111,7 @@ export default function InstallAppPage() {
 
     try {
       const link = document.createElement('a');
-      link.href = APK_DOWNLOAD_URL;
+      link.href = normalizeApkDownloadUrl(apkDownloadUrl);
       link.setAttribute('download', 'GS_Music.apk');
       link.rel = 'noopener noreferrer';
       document.body.appendChild(link);

@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
 import { requireAdminRequest } from '../../../lib/admin/adminAuth';
 import { firestoreGetDoc, firestorePatchDoc } from '../../../lib/music/firebaseAdmin';
-import { DEFAULT_AUTH_SETTINGS, normalizeAuthSettings } from '../../../lib/auth/authSettings';
+import {
+  DEFAULT_AUTH_SETTINGS,
+  isValidApkDownloadUrl,
+  normalizeAuthSettings,
+} from '../../../lib/auth/authSettings';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,6 +36,21 @@ export async function PATCH(request) {
 
   try {
     const body = await request.json();
+    if (
+      body &&
+      Object.prototype.hasOwnProperty.call(body, 'apkDownloadUrl') &&
+      typeof body.apkDownloadUrl === 'string' &&
+      body.apkDownloadUrl.trim().length > 0 &&
+      !isValidApkDownloadUrl(body.apkDownloadUrl)
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Please enter a valid http:// or https:// APK download link.',
+        },
+        { status: 400 }
+      );
+    }
     const settings = normalizeAuthSettings(body);
     const updatedAt = new Date().toISOString();
     const updatedBy = check.adminUser?.email || check.adminUser?.uid || 'admin';

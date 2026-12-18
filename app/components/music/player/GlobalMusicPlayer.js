@@ -38,6 +38,7 @@ import {
   Gauge,
   User,
   ChevronRight,
+  AlertTriangle,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import { useAuth } from '../../../context/AuthContext';
@@ -245,6 +246,27 @@ export default function GlobalMusicPlayer() {
   const [showQueueSheet, setShowQueueSheet] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [downloadingSong, setDownloadingSong] = useState(false);
+  const [twaBatteryRestricted, setTwaBatteryRestricted] = useState(false);
+
+  // Read Android TWA's real battery optimization status passed via ?twa_battery=...
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const STORAGE_KEY = 'gs_twa_battery_status_v1';
+    try {
+      const url = new URL(window.location.href);
+      const param = url.searchParams.get('twa_battery');
+      if (param === 'exempt' || param === 'restricted' || param === 'unsupported') {
+        window.sessionStorage.setItem(STORAGE_KEY, param);
+        url.searchParams.delete('twa_battery');
+        const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState(window.history.state, '', cleanUrl);
+      }
+      const stored = window.sessionStorage.getItem(STORAGE_KEY);
+      setTwaBatteryRestricted(stored === 'restricted');
+    } catch {
+      setTwaBatteryRestricted(false);
+    }
+  }, [pathname]);
 
   // Lyrics state (automatically fetched as soon as song playback starts)
   const [lyricsData, setLyricsData] = useState(null);
@@ -1455,6 +1477,15 @@ export default function GlobalMusicPlayer() {
                       YouTube
                     </button>
                   </div>
+                )}
+
+                {twaBatteryRestricted && !playbackError && (
+                  <p className="flex items-start gap-1.5 text-[11px] leading-snug text-amber-300/85">
+                    <AlertTriangle size={12} className="shrink-0 mt-0.5 text-amber-400/90" />
+                    <span>
+                      Background playback may stop when the screen is off. Enable Unrestricted battery for GS Music in Android settings.
+                    </span>
+                  </p>
                 )}
 
                 {/* SLIM WHITE PROGRESS BAR + TIMESTAMPS */}

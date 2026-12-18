@@ -2,16 +2,22 @@ import React from 'react';
 import Link from 'next/link';
 import { ArrowLeft, CheckCircle2, Download, Music2 } from 'lucide-react';
 import BrandLogo from '../components/music/BrandLogo';
+import { firestoreGetDoc } from '../lib/music/firebaseAdmin';
+import { DEFAULT_APK_DOWNLOAD_URL, normalizeApkDownloadUrl } from '../lib/auth/authSettings';
 
-const APK_DOWNLOAD_URL =
-  'https://github.com/ganeshkaity/GaneshSpace-Musics/releases/download/v1.2-renamed/GS_Music.apk';
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Download Started — GaneshSpace Music',
   description: 'Your GaneshSpace Music Android APK download has started.',
 };
 
-export default function DownloadSuccessPage() {
+export default async function DownloadSuccessPage() {
+  const doc = await firestoreGetDoc('appSettings/authConfig').catch(() => null);
+  const apkDownloadUrl = doc?.apkDownloadUrl
+    ? normalizeApkDownloadUrl(doc.apkDownloadUrl)
+    : DEFAULT_APK_DOWNLOAD_URL;
+
   return (
     <div className="min-h-screen bg-[#121212] text-neutral-100 flex flex-col">
       <header className="border-b border-white/10">
@@ -68,7 +74,7 @@ export default function DownloadSuccessPage() {
 
           <div className="flex flex-wrap items-center gap-3">
             <a
-              href={APK_DOWNLOAD_URL}
+              href={apkDownloadUrl}
               download="GS_Music.apk"
               rel="noopener noreferrer"
               className="w-full sm:w-auto px-6 py-3 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-sm font-bold inline-flex items-center justify-center gap-2 transition"
