@@ -33,6 +33,9 @@ const MusicPlayerContext = createContext(null);
 
 const getPlayerStorageKey = (uid) => (uid ? `gs_music_player_state_v1_${uid}` : '');
 const PLAYBACK_SPEED_STORAGE_KEY = 'gs_music_playback_speed_v1';
+// Valid 44-byte silent PCM WAV used to user-gesture-unlock standby <audio> deck on Chrome/TWA/iOS
+const SILENT_AUDIO_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
 function clampPlaybackRate(val) {
   const num = Number(val);
@@ -139,6 +142,8 @@ export function MusicPlayerProvider({ children }) {
   const plannedShuffleTargetRef = useRef({ queueLen: 0, forIndex: -1, nextIdx: -1 });
   const volumeRef = useRef(0.85);
   const isMutedRef = useRef(false);
+  const unlockedDecksRef = useRef(new Set());
+  const deckUnlockPromiseRef = useRef(new Map());
   const listenedSecondsRef = useRef(0);
   const playLoggedForSessionRef = useRef('');
   const playerRestoredUidRef = useRef('');
@@ -229,11 +234,49 @@ export function MusicPlayerProvider({ children }) {
     retryActiveForAttemptRef.current = 0;
   }, []);
 
+  // Unlock any idle <audio> deck using a user-gesture silent WAV so Chrome Android / TWA / iOS
+  // permits background playback transitions on standby decks without NotAllowedError.
+  const unlockIdleAudioDecks = useCallback(() => {
+    [deck0Ref.current, deck1Ref.current].forEach((deck) => {
+      if (!deck) return;
+      if (unlockedDecksRef.current.has(deck) || deckUnlockPromiseRef.current.has(deck)) return;
+      if (deck.getAttribute('src')) return;
+      try {
+        deck.muted = true;
+        deck.src = SILENT_AUDIO_DATA_URI;
+        const p = Promise.resolve(deck.play())
+          .then(() => {
+            unlockedDecksRef.current.add(deck);
+            try {
+              deck.pause();
+              deck.currentTime = 0;
+              deck.muted = false;
+              if (
+                deck.src === SILENT_AUDIO_DATA_URI ||
+                deck.getAttribute('src') === SILENT_AUDIO_DATA_URI
+              ) {
+                deck.removeAttribute('src');
+                deck.load();
+              }
+            } catch {}
+          })
+          .catch(() => {})
+          .finally(() => {
+            deckUnlockPromiseRef.current.delete(deck);
+          });
+        deckUnlockPromiseRef.current.set(deck, p);
+      } catch {
+        // Ignore locked deck attempts outside user gesture
+      }
+    });
+  }, []);
+
   // Keep a sub-audible Web Audio output stream active across track transitions so
   // Android Chrome / TWA never drops background audio focus between onEnded and next track play.
   const ensureBackgroundAudioKeepalive = useCallback(() => {
     if (typeof window === 'undefined') return;
     bgKeepaliveDesiredRef.current = true;
+    unlockIdleAudioDecks();
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
@@ -257,7 +300,22 @@ export function MusicPlayerProvider({ children }) {
     } catch {
       // Ignore restricted AudioContext environments
     }
-  }, []);
+  }, [unlockIdleAudioDecks]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const onFirstUserGesture = () => {
+      unlockIdleAudioDecks();
+    };
+    document.addEventListener('pointerdown', onFirstUserGesture, { passive: true });
+    document.addEventListener('touchstart', onFirstUserGesture, { passive: true });
+    document.addEventListener('keydown', onFirstUserGesture, { passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', onFirstUserGesture);
+      document.removeEventListener('touchstart', onFirstUserGesture);
+      document.removeEventListener('keydown', onFirstUserGesture);
+    };
+  }, [unlockIdleAudioDecks]);
 
   const suspendBackgroundAudioKeepalive = useCallback(() => {
     bgKeepaliveDesiredRef.current = false;
@@ -715,20 +773,20 @@ export function MusicPlayerProvider({ children }) {
           if ('preservesPitch' in targetAudio) targetAudio.preservesPitch = true;
         } catch {}
 
-        // Call play() on the new active deck BEFORE stopping the old deck so Android TWA
-        // keeps its foreground media service uninterrupted across track boundaries.
+        // Call play() on the preloaded standby deck FIRST while leaving the previous deck
+        // playing until playPromise settles so Chrome/TWA never sees 0 active <audio> streams.
         const playPromise = targetAudio.play();
-
-        if (canSwapToStandby && currentActive && currentActive !== targetAudio) {
-          try {
-            currentActive.muted = true;
-            currentActive.pause();
-            currentActive.currentTime = 0;
-          } catch {}
-        }
 
         return Promise.resolve(playPromise)
           .then(() => {
+            unlockedDecksRef.current.add(targetAudio);
+            if (canSwapToStandby && currentActive && currentActive !== targetAudio) {
+              try {
+                currentActive.muted = true;
+                currentActive.pause();
+                currentActive.currentTime = 0;
+              } catch {}
+            }
             if (attemptId !== playbackAttemptIdRef.current) return;
             try {
               targetAudio.playbackRate = playbackRateRef.current || 1;
@@ -743,6 +801,39 @@ export function MusicPlayerProvider({ children }) {
           })
           .catch(() => {
             if (attemptId !== playbackAttemptIdRef.current) return;
+            if (canSwapToStandby && currentActive && currentActive !== targetAudio) {
+              audioRef.current = currentActive;
+              preloadAudioRef.current = targetAudio;
+              try {
+                targetAudio.muted = true;
+                targetAudio.pause();
+                targetAudio.currentTime = 0;
+              } catch {}
+              try {
+                currentActive.muted = Boolean(isMutedRef.current);
+                currentActive.volume = isMutedRef.current
+                  ? 0
+                  : Math.min(1, Math.max(0, volumeRef.current));
+                if (currentActive.src !== srcUrl) currentActive.src = srcUrl;
+                currentActive.playbackRate = playbackRateRef.current || 1;
+                return Promise.resolve(currentActive.play())
+                  .then(() => {
+                    unlockedDecksRef.current.add(currentActive);
+                    if (attemptId !== playbackAttemptIdRef.current) return;
+                    trackStartedPlayingRef.current = true;
+                    consecutiveFailCountRef.current = 0;
+                    clearPlaybackRetryTimers();
+                    setPlaybackError('');
+                    setIsPlaying(true);
+                    setIsBuffering(false);
+                    syncMediaSessionPositionState(currentActive);
+                  })
+                  .catch(() => {
+                    if (attemptId !== playbackAttemptIdRef.current) return;
+                    scheduleRetryAndNext(resolvedSong, attemptId);
+                  });
+              } catch {}
+            }
             scheduleRetryAndNext(resolvedSong, attemptId);
           });
       } catch {
@@ -1373,6 +1464,11 @@ export function MusicPlayerProvider({ children }) {
         if (!active) return;
         if (i === 0 && preloadAudioRef.current) {
           const standby = preloadAudioRef.current;
+          const pendingUnlock = deckUnlockPromiseRef.current.get(standby);
+          if (pendingUnlock) {
+            await pendingUnlock;
+            if (!active) return;
+          }
           const nextUrl = getEffectiveStreamUrl(readySong, settingsRef.current || settings).url;
           if (nextUrl && standby.src !== nextUrl) {
             standby.muted = true;
@@ -1582,7 +1678,7 @@ export function MusicPlayerProvider({ children }) {
             isPlayingRef.current &&
             trackStartedPlayingRef.current &&
             remaining > 0 &&
-            remaining <= 0.75 &&
+            remaining <= 1.2 &&
             earlyAdvancedAttemptIdRef.current !== curAttempt
           ) {
             earlyAdvancedAttemptIdRef.current = curAttempt;
@@ -1662,6 +1758,7 @@ export function MusicPlayerProvider({ children }) {
       };
       const onPlaying = () => {
         if (audio !== audioRef.current) return;
+        unlockedDecksRef.current.add(audio);
         try {
           if (audio.playbackRate !== (playbackRateRef.current || 1)) {
             audio.playbackRate = playbackRateRef.current || 1;
@@ -1979,7 +2076,6 @@ export function MusicPlayerProvider({ children }) {
           if (el && !preloadAudioRef.current) preloadAudioRef.current = el;
         }}
         preload="auto"
-        muted
         playsInline
         className="hidden"
         aria-hidden="true"
