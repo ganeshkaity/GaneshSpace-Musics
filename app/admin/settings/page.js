@@ -9,7 +9,11 @@ import { adminFetch, formatAdminDate } from '../../lib/admin/adminClient';
 import {
   DEFAULT_APK_DOWNLOAD_URL,
   DEFAULT_AUTH_SETTINGS,
+  DEFAULT_LATEST_APK_VERSION_CODE,
+  DEFAULT_LATEST_APK_VERSION_NAME,
   isValidApkDownloadUrl,
+  normalizeApkVersionCode,
+  normalizeApkVersionName,
   normalizeAuthSettings,
 } from '../../lib/auth/authSettings';
 import { useAuth } from '../../context/AuthContext';
@@ -149,6 +153,21 @@ export default function AdminSettingsPage() {
     }));
   };
 
+  const handleApkVersionCodeChange = (val) => {
+    const clean = val === '' ? '' : Math.max(1, Math.min(999999, Number(val) || 1));
+    setSettings((prev) => ({
+      ...prev,
+      latestApkVersionCode: clean,
+    }));
+  };
+
+  const handleApkVersionNameChange = (val) => {
+    setSettings((prev) => ({
+      ...prev,
+      latestApkVersionName: val,
+    }));
+  };
+
   const handleSave = async (e) => {
     if (e?.preventDefault) e.preventDefault();
     setSaving(true);
@@ -164,6 +183,8 @@ export default function AdminSettingsPage() {
       const payload = normalizeAuthSettings({
         ...settings,
         apkDownloadUrl: trimmedApkUrl || DEFAULT_APK_DOWNLOAD_URL,
+        latestApkVersionCode: normalizeApkVersionCode(settings.latestApkVersionCode),
+        latestApkVersionName: normalizeApkVersionName(settings.latestApkVersionName),
         passwordRules: {
           ...settings.passwordRules,
           minLength: Math.max(6, Math.min(64, Number(settings.passwordRules.minLength) || 8)),
@@ -428,6 +449,50 @@ export default function AdminSettingsPage() {
                   <span className="text-neutral-500">
                     Leave empty to restore the default release link when saving.
                   </span>
+                </div>
+
+                <div className="pt-4 mt-2 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="admin-latest-apk-vc"
+                      className="text-sm font-semibold text-white block"
+                    >
+                      Minimum Required Version Code
+                    </label>
+                    <p className="text-xs text-neutral-400">
+                      Android TWA builds below this code are forced to <code className="font-mono text-neutral-300">/app-update</code>. Default is {DEFAULT_LATEST_APK_VERSION_CODE}.
+                    </p>
+                    <input
+                      id="admin-latest-apk-vc"
+                      type="number"
+                      min={1}
+                      max={999999}
+                      value={settings.latestApkVersionCode ?? ''}
+                      onChange={(e) => handleApkVersionCodeChange(e.target.value)}
+                      className="w-32 px-3 py-1.5 bg-[#121212] border border-white/20 focus:border-[#1ed760] text-sm font-mono text-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="admin-latest-apk-vname"
+                      className="text-sm font-semibold text-white block"
+                    >
+                      Latest Version Label
+                    </label>
+                    <p className="text-xs text-neutral-400">
+                      Shown on <code className="font-mono text-neutral-300">/app-update</code> and <code className="font-mono text-neutral-300">/app-update/success</code>. Default is {DEFAULT_LATEST_APK_VERSION_NAME}.
+                    </p>
+                    <input
+                      id="admin-latest-apk-vname"
+                      type="text"
+                      maxLength={24}
+                      value={settings.latestApkVersionName ?? ''}
+                      onChange={(e) => handleApkVersionNameChange(e.target.value)}
+                      placeholder={DEFAULT_LATEST_APK_VERSION_NAME}
+                      className="w-32 px-3 py-1.5 bg-[#121212] border border-white/20 focus:border-[#1ed760] text-sm font-mono text-white placeholder:text-neutral-600 focus:outline-none"
+                    />
+                  </div>
                 </div>
               </div>
             </section>

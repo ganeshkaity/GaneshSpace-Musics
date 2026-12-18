@@ -6,6 +6,7 @@ import { PwaInstallProvider } from './context/PwaInstallContext';
 import GlobalMusicPlayer from './components/music/player/GlobalMusicPlayer';
 import { PushNotificationRuntime } from './components/auth/PushNotificationPrompt';
 import OfflineRuntime from './components/common/OfflineRuntime';
+import TwaUpdateGate from './components/common/TwaUpdateGate';
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -61,6 +62,7 @@ export default function RootLayout({ children }) {
               <GlobalMusicPlayer />
               <PushNotificationRuntime />
               <OfflineRuntime />
+              <TwaUpdateGate />
             </MusicPlayerProvider>
           </AuthProvider>
         </PwaInstallProvider>
