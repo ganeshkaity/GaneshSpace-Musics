@@ -142,6 +142,17 @@ function savePersistedUiState(uid, patch) {
 function MusicsHomeContent() {
   const { currentUser, userProfile } = useAuth();
   const uid = currentUser?.uid || '';
+
+  // Hide the page scrollbar on the home page while preserving smooth scrolling
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    document.documentElement.classList.add('gs-hide-page-scrollbar');
+    document.body.classList.add('gs-hide-page-scrollbar');
+    return () => {
+      document.documentElement.classList.remove('gs-hide-page-scrollbar');
+      document.body.classList.remove('gs-hide-page-scrollbar');
+    };
+  }, []);
   const {
     settings,
     recentlyPlayed,

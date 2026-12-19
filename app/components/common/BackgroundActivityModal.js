@@ -6,6 +6,8 @@ import { readAndSyncTwaMeta } from './TwaUpdateGate';
 export const OPEN_BATTERY_MODAL_EVENT = 'gs_open_battery_modal';
 export const BATTERY_SETTINGS_INTENT_URL =
   'intent://battery-settings#Intent;scheme=gsmusic;package=com.ganeshspace.musics;end';
+export const CHROME_BATTERY_SETTINGS_INTENT_URL =
+  'intent://chrome-battery-settings#Intent;scheme=gsmusic;package=com.ganeshspace.musics;end';
 
 export function buildOpenInTwaIntentUrl(path = '/') {
   if (typeof window === 'undefined') {
@@ -65,6 +67,10 @@ export function useTwaEnvironment() {
     ready: false,
     isTwa: false,
     isBatteryRestricted: false,
+    isAppBatteryRestricted: false,
+    isChromeBatteryRestricted: false,
+    appBatteryStatus: '',
+    chromeBatteryStatus: '',
     isAndroidBrowser: false,
     isTwaInstalled: false,
   });
@@ -80,12 +86,18 @@ export function useTwaEnvironment() {
       const isTwa = Boolean(meta.isTwa);
       const isAndroid = isAndroidUserAgent();
       const isAndroidBrowser = isAndroid && !isTwa && !standalone;
+      const isAppRestricted = isTwa && meta.batteryStatus === 'restricted';
+      const isChromeRestricted = isTwa && meta.chromeBatteryStatus === 'restricted';
 
       if (!active) return;
       setEnv({
         ready: true,
         isTwa,
-        isBatteryRestricted: isTwa && meta.batteryStatus === 'restricted',
+        isBatteryRestricted: isAppRestricted || isChromeRestricted,
+        isAppBatteryRestricted: isAppRestricted,
+        isChromeBatteryRestricted: isChromeRestricted,
+        appBatteryStatus: meta.batteryStatus || '',
+        chromeBatteryStatus: meta.chromeBatteryStatus || '',
         isAndroidBrowser,
         isTwaInstalled: detectedTwaInstalled,
       });
@@ -131,6 +143,10 @@ export function useTwaEnvironment() {
  */
 export default function BackgroundActivityModal() {
   const [open, setOpen] = useState(false);
+  const { appBatteryStatus, chromeBatteryStatus } = useTwaEnvironment();
+
+  const appAllowed = appBatteryStatus === 'exempt';
+  const chromeAllowed = chromeBatteryStatus === 'exempt';
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -193,26 +209,57 @@ export default function BackgroundActivityModal() {
           </p>
         </div>
 
-        <div className="border-t border-white/10 pt-4 space-y-1.5">
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-500">
-            Steps
-          </p>
-          <p className="text-[13px] font-semibold text-white">
-            App Info → Battery Usage → Allow Background Activity
-          </p>
-          <p className="text-xs text-neutral-400 leading-relaxed">
-            Tap Open Settings, follow the path above, then return to GS Music.
-          </p>
+        <div className="border-t border-white/10 pt-4 space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-500">
+                Step 1 · GS Music
+              </p>
+              {appAllowed && (
+                <span className="text-[11px] font-bold text-[#1ed760]">Allowed</span>
+              )}
+            </div>
+            <p className="text-[13px] font-semibold text-white">
+              App Info → Battery Usage → Allow Background Activity
+            </p>
+            {!appAllowed && (
+              <a
+                href={BATTERY_SETTINGS_INTENT_URL}
+                className="inline-flex items-center justify-center w-full h-11 mt-1.5 rounded-md bg-[#1ed760] hover:bg-[#1fdf64] active:scale-[0.99] text-[#0a0a0a] text-sm font-bold transition"
+              >
+                Open GS Music Settings
+              </a>
+            )}
+          </div>
+
+          <div className="border-t border-white/10 pt-4 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-500">
+                Step 2 · Chrome
+              </p>
+              {chromeAllowed && (
+                <span className="text-[11px] font-bold text-[#1ed760]">Allowed</span>
+              )}
+            </div>
+            <p className="text-[13px] font-semibold text-white">
+              App Info → Battery Usage → Unrestricted
+            </p>
+            <p className="text-xs text-neutral-400 leading-relaxed">
+              GS Music plays audio through Chrome, so setting Chrome to Unrestricted prevents
+              playback from stopping after a few songs with the screen off.
+            </p>
+            {!chromeAllowed && (
+              <a
+                href={CHROME_BATTERY_SETTINGS_INTENT_URL}
+                className="inline-flex items-center justify-center w-full h-11 mt-1.5 rounded-md border border-white/25 hover:border-white/50 text-white text-sm font-bold transition"
+              >
+                Open Chrome Settings
+              </a>
+            )}
+          </div>
         </div>
 
-        <div className="pt-3 flex flex-col gap-2">
-          <a
-            href={BATTERY_SETTINGS_INTENT_URL}
-            onClick={() => setOpen(false)}
-            className="w-full h-12 rounded-md bg-[#1ed760] hover:bg-[#1fdf64] active:scale-[0.99] text-[#0a0a0a] text-[15px] font-bold inline-flex items-center justify-center transition"
-          >
-            Open Settings
-          </a>
+        <div className="pt-2 flex flex-col gap-2">
           <button
             type="button"
             onClick={() => setOpen(false)}
@@ -222,24 +269,6 @@ export default function BackgroundActivityModal() {
           </button>
         </div>
       </div>
-
-      <style jsx>{`
-        .gs-eq-bar {
-          transform-origin: bottom;
-          animation: gsEqPulse 1.15s ease-in-out infinite;
-        }
-        @keyframes gsEqPulse {
-          0%,
-          100% {
-            transform: scaleY(0.35);
-            opacity: 0.65;
-          }
-          50% {
-            transform: scaleY(1);
-            opacity: 1;
-          }
-        }
-      `}</style>
     </div>
   );
 }

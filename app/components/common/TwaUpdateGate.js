@@ -7,6 +7,7 @@ import { DEFAULT_LATEST_APK_VERSION_CODE, normalizeApkVersionCode } from '../../
 export const TWA_STORAGE_KEYS = {
   isTwa: 'gs_is_twa_v1',
   batteryStatus: 'gs_twa_battery_status_v1',
+  chromeBatteryStatus: 'gs_twa_chrome_battery_status_v1',
   versionCode: 'gs_twa_vc_v1',
   versionName: 'gs_twa_v_v1',
 };
@@ -40,12 +41,14 @@ export function readAndSyncTwaMeta() {
       installedVersionCode: 0,
       installedVersionName: '',
       batteryStatus: '',
+      chromeBatteryStatus: '',
     };
   }
 
   try {
     const url = new URL(window.location.href);
     const paramBattery = url.searchParams.get('twa_battery');
+    const paramChromeBattery = url.searchParams.get('twa_chrome_battery');
     const paramVc = url.searchParams.get('twa_vc');
     const paramV = url.searchParams.get('twa_v');
     let urlChanged = false;
@@ -58,6 +61,17 @@ export function readAndSyncTwaMeta() {
       window.sessionStorage.setItem(TWA_STORAGE_KEYS.batteryStatus, paramBattery);
       window.sessionStorage.setItem(TWA_STORAGE_KEYS.isTwa, '1');
       url.searchParams.delete('twa_battery');
+      urlChanged = true;
+    }
+
+    if (
+      paramChromeBattery === 'exempt' ||
+      paramChromeBattery === 'restricted' ||
+      paramChromeBattery === 'unsupported'
+    ) {
+      window.sessionStorage.setItem(TWA_STORAGE_KEYS.chromeBatteryStatus, paramChromeBattery);
+      window.sessionStorage.setItem(TWA_STORAGE_KEYS.isTwa, '1');
+      url.searchParams.delete('twa_chrome_battery');
       urlChanged = true;
     }
 
@@ -89,6 +103,8 @@ export function readAndSyncTwaMeta() {
 
     const isTwa = window.sessionStorage.getItem(TWA_STORAGE_KEYS.isTwa) === '1';
     const batteryStatus = window.sessionStorage.getItem(TWA_STORAGE_KEYS.batteryStatus) || '';
+    const chromeBatteryStatus =
+      window.sessionStorage.getItem(TWA_STORAGE_KEYS.chromeBatteryStatus) || '';
     const storedVcRaw = window.sessionStorage.getItem(TWA_STORAGE_KEYS.versionCode);
     const storedVName = window.sessionStorage.getItem(TWA_STORAGE_KEYS.versionName) || '';
 
@@ -113,6 +129,7 @@ export function readAndSyncTwaMeta() {
       installedVersionCode,
       installedVersionName,
       batteryStatus,
+      chromeBatteryStatus,
     };
   } catch {
     return {
@@ -120,6 +137,7 @@ export function readAndSyncTwaMeta() {
       installedVersionCode: 0,
       installedVersionName: '',
       batteryStatus: '',
+      chromeBatteryStatus: '',
     };
   }
 }

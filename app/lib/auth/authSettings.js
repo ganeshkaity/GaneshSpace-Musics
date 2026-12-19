@@ -1,7 +1,7 @@
 export const DEFAULT_APK_DOWNLOAD_URL =
   'https://github.com/ganeshkaity/GaneshSpace-Musics/releases/download/v1.2-renamed/GS_Music.apk';
-export const DEFAULT_LATEST_APK_VERSION_CODE = 5;
-export const DEFAULT_LATEST_APK_VERSION_NAME = '1.6';
+export const DEFAULT_LATEST_APK_VERSION_CODE = 6;
+export const DEFAULT_LATEST_APK_VERSION_NAME = '1.7';
 
 export const DEFAULT_AUTH_SETTINGS = {
   methods: {

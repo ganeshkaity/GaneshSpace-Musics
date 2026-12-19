@@ -280,7 +280,8 @@ body > * {
 }
 
 /* Hide scrollbars for slick sliders while retaining scroll function */
-.no-scrollbar::-webkit-scrollbar {
+.no-scrollbar::-webkit-scrollbar,
+.gs-hide-page-scrollbar::-webkit-scrollbar {
   display: none;
 }
 .no-scrollbar {
@@ -288,6 +289,28 @@ body > * {
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
+}
+html.gs-hide-page-scrollbar,
+body.gs-hide-page-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.gs-eq-bar {
+  transform-origin: bottom;
+  animation: gsEqPulse 1.15s ease-in-out infinite;
+}
+
+@keyframes gsEqPulse {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
 }
 
 /* Glow & Accent Helpers */

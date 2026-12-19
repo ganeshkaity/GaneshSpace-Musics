@@ -440,6 +440,8 @@ export default function GlobalMusicPlayer() {
   const FLOATING_POS_STORAGE_KEY = 'gs_floating_pill_pos_v1';
   const [floatingPos, setFloatingPos] = useState({ x: 12, y: 160, side: 'right' });
   const [isFloatingDragging, setIsFloatingDragging] = useState(false);
+  const [isOverFloatingClose, setIsOverFloatingClose] = useState(false);
+  const isOverFloatingCloseRef = useRef(false);
   const dragStateRef = useRef({
     dragging: false,
     moved: false,
@@ -894,13 +896,33 @@ export default function GlobalMusicPlayer() {
       st.currX = nextX;
       st.currY = nextY;
       setFloatingPos((prev) => ({ ...prev, x: nextX, y: nextY }));
+
+      // Check proximity to bottom-center delete/close drop zone (only after real drag)
+      if (st.moved) {
+        const pillCx = nextX + FLOATING_PILL_W / 2;
+        const pillCy = nextY + FLOATING_PILL_H / 2;
+        const zoneCx = window.innerWidth / 2;
+        const zoneCy = window.innerHeight - 56;
+        const hit = Math.hypot(pillCx - zoneCx, pillCy - zoneCy) <= 78;
+        if (hit !== isOverFloatingCloseRef.current) {
+          isOverFloatingCloseRef.current = hit;
+          setIsOverFloatingClose(hit);
+        }
+      }
     };
     const onUp = () => {
       const st = dragStateRef.current;
       if (!st.dragging) return;
       const wasTap = !st.moved;
+      const shouldClose = st.moved && isOverFloatingCloseRef.current;
       st.dragging = false;
+      isOverFloatingCloseRef.current = false;
+      setIsOverFloatingClose(false);
       setIsFloatingDragging(false);
+      if (shouldClose) {
+        clearQueue();
+        return;
+      }
       if (wasTap) {
         setIsExpanded(true);
         return;
@@ -922,7 +944,7 @@ export default function GlobalMusicPlayer() {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [setIsExpanded]);
+  }, [setIsExpanded, clearQueue]);
 
   const handleShareTrack = () => {
     if (!currentTrack) return;
@@ -2378,10 +2400,51 @@ export default function GlobalMusicPlayer() {
       ======================================================================== */}
       {currentTrack && !isExpanded && !isLyricsFullscreen && !isImmersiveVideo && (
         settings.miniPlayerMode === 'floating' ? (
+          <>
+          {/* Bottom vignette fading in while dragging the floating pill */}
+          <div
+            aria-hidden="true"
+            className={`fixed inset-x-0 bottom-0 h-44 z-[93] pointer-events-none transition-opacity duration-200 ${
+              isFloatingDragging ? 'opacity-100' : 'opacity-0'
+            }`}
+            style={{
+              background: isOverFloatingClose
+                ? 'linear-gradient(to top, rgba(24, 6, 10, 0.94) 0%, rgba(18, 6, 8, 0.62) 48%, rgba(0, 0, 0, 0) 100%)'
+                : 'linear-gradient(to top, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.55) 48%, rgba(0, 0, 0, 0) 100%)',
+            }}
+          />
+
+          {/* Bottom-center Delete/Close Drop Zone shown while dragging the floating pill */}
+          <div
+            aria-hidden={!isFloatingDragging}
+            className={`fixed left-1/2 -translate-x-1/2 bottom-7 z-[94] pointer-events-none flex flex-col items-center gap-1.5 transition-all duration-200 ${
+              isFloatingDragging
+                ? 'opacity-100 translate-y-0 scale-100'
+                : 'opacity-0 translate-y-6 scale-90'
+            }`}
+          >
+            <div
+              className={`w-14 h-14 rounded-full border-2 flex items-center justify-center backdrop-blur-xl shadow-2xl transition-all duration-150 ${
+                isOverFloatingClose
+                  ? 'bg-rose-500 border-rose-200 text-white scale-110'
+                  : 'bg-[#161616]/90 border-white/35 text-neutral-200'
+              }`}
+            >
+              <Trash2 size={22} />
+            </div>
+            <span
+              className={`text-[10px] font-bold uppercase tracking-[0.12em] transition-colors ${
+                isOverFloatingClose ? 'text-rose-300' : 'text-neutral-300'
+              }`}
+            >
+              {isOverFloatingClose ? 'Release to close' : 'Close'}
+            </span>
+          </div>
+
           <div
             role="button"
             tabIndex={0}
-            aria-label={`Now playing ${currentTrack.title}. Tap to open player or drag to dock left or right.`}
+            aria-label={`Now playing ${currentTrack.title}. Tap to open player or drag to dock left or right, or drop at bottom to close.`}
             onPointerDown={handleFloatingPointerDown}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
@@ -2395,9 +2458,14 @@ export default function GlobalMusicPlayer() {
               width: `${FLOATING_PILL_W}px`,
               height: `${FLOATING_PILL_H}px`,
               transition: isFloatingDragging
-                ? 'transform 120ms ease'
+                ? 'transform 120ms ease, opacity 120ms ease'
                 : 'left 280ms cubic-bezier(0.22, 1, 0.36, 1), top 280ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms ease',
-              transform: isFloatingDragging ? 'scale(1.04)' : 'scale(1)',
+              transform: isOverFloatingClose
+                ? 'scale(0.88)'
+                : isFloatingDragging
+                  ? 'scale(1.04)'
+                  : 'scale(1)',
+              opacity: isOverFloatingClose ? 0.72 : 1,
             }}
             className="fixed z-[95] rounded-full bg-[#141414]/95 backdrop-blur-2xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] text-white select-none touch-none cursor-grab active:cursor-grabbing flex items-center gap-2 pl-2 pr-2.5"
           >
@@ -2461,6 +2529,7 @@ export default function GlobalMusicPlayer() {
               {isPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" className="ml-0.5" />}
             </button>
           </div>
+          </>
         ) : (
           <div
             className="fixed left-0 right-0 bottom-0 z-[48] backdrop-blur-2xl border-t border-white/15 shadow-[0_-10px_35px_rgba(0,0,0,0.75)] text-white transition-colors duration-500"
