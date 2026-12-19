@@ -47,6 +47,7 @@ import { useDominantColor } from '../../../hooks/music/useDominantColor';
 import PlaylistModal from './PlaylistModal';
 import MusicSettingsModal from './MusicSettingsModal';
 import YouTubeOfficialEmbed from './YouTubeOfficialEmbed';
+import ShareModal from '../ShareModal';
 
 function DesktopCoverSlidingLyric({
   parsedLines = [],
@@ -230,6 +231,9 @@ export default function GlobalMusicPlayer() {
     favoriteIds,
     toggleFavorite,
     openPlaylistPicker,
+    shareItem,
+    openShareModal,
+    closeShareModal,
     settings,
     saveSettings,
     setSettingsModalOpen,
@@ -858,22 +862,18 @@ export default function GlobalMusicPlayer() {
     };
   }, []);
 
-  const handleShareTrack = async () => {
-    if (!currentTrack || typeof window === 'undefined') return;
-    const shareUrl = `${window.location.origin}/musics/song/${encodeURIComponent(currentTrack.id)}`;
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: currentTrack.title,
-          text: `Listen to ${currentTrack.title} by ${currentTrack.primaryArtistsText} on GaneshSpace Music`,
-          url: shareUrl,
-        });
-      } else {
-        await navigator.clipboard.writeText(shareUrl);
-        setShareCopied(true);
-        setTimeout(() => setShareCopied(false), 1800);
-      }
-    } catch {}
+  const handleShareTrack = () => {
+    if (!currentTrack) return;
+    openShareModal({
+      kind: 'song',
+      id: currentTrack.id,
+      title: currentTrack.title,
+      subtitle: currentTrack.primaryArtistsText || currentTrack.subtitle || '',
+      image: currentTrack.image || '',
+      albumName: currentTrack.albumName || '',
+      durationSec: currentTrack.durationSec || 0,
+      language: currentTrack.language || '',
+    });
   };
 
   const handleDownloadSong = async () => {
@@ -986,6 +986,7 @@ export default function GlobalMusicPlayer() {
     <>
       <PlaylistModal />
       <MusicSettingsModal />
+      <ShareModal item={shareItem} onClose={closeShareModal} />
 
       {/* ========================================================================
           DEDICATED FULLSCREEN LYRICS PAGE VIEW (?lyrics_fullsc=true, NOT a modal)

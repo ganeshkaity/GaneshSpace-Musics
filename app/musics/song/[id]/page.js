@@ -53,6 +53,7 @@ function SongDetailsContent() {
     favoriteIds,
     toggleFavorite,
     openPlaylistPicker,
+    openShareModal,
     settings,
     ytDlpAvailable,
   } = useMusicPlayer();
@@ -162,25 +163,18 @@ function SongDetailsContent() {
   const isFav = Boolean(song && favoriteIds.has(song.id));
   const palette = useDominantColor(song?.image || '');
 
-  const handleShareSong = async () => {
-    const shareUrl = typeof window !== 'undefined' ? window.location.href : '';
-    if (typeof navigator !== 'undefined' && navigator.share) {
-      try {
-        await navigator.share({
-          title: song?.title || 'GaneshSpace Music',
-          text: `${song?.title || 'Track'} — ${song?.primaryArtistsText || ''}`,
-          url: shareUrl,
-        });
-        return;
-      } catch {
-        // Fallback to clipboard copy
-      }
-    }
-    if (typeof navigator !== 'undefined' && navigator.clipboard && shareUrl) {
-      await navigator.clipboard.writeText(shareUrl).catch(() => {});
-      setCopiedShare(true);
-      setTimeout(() => setCopiedShare(false), 2000);
-    }
+  const handleShareSong = () => {
+    if (!song) return;
+    openShareModal({
+      kind: 'song',
+      id: song.id,
+      title: song.title || 'GaneshSpace Music',
+      subtitle: song.primaryArtistsText || song.subtitle || '',
+      image: song.image || '',
+      albumName: song.albumName || '',
+      durationSec: song.durationSec || 0,
+      language: song.language || '',
+    });
   };
 
   const handleDirectSongDownload = async () => {

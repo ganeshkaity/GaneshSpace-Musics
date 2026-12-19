@@ -18,7 +18,9 @@ import {
 import BrandLogo from '../components/music/BrandLogo';
 import {
   DEFAULT_APK_DOWNLOAD_URL,
+  DEFAULT_LATEST_APK_VERSION_NAME,
   normalizeApkDownloadUrl,
+  normalizeApkVersionName,
 } from '../lib/auth/authSettings';
 
 const PREVIEW_SCREENSHOTS = [
@@ -84,6 +86,7 @@ export default function InstallAppPage() {
   const galleryRef = useRef(null);
   const [installing, setInstalling] = useState(false);
   const [apkDownloadUrl, setApkDownloadUrl] = useState(DEFAULT_APK_DOWNLOAD_URL);
+  const [latestVersionName, setLatestVersionName] = useState(DEFAULT_LATEST_APK_VERSION_NAME);
   const [shareState, setShareState] = useState('idle');
   const [lightboxIndex, setLightboxIndex] = useState(null);
 
@@ -96,8 +99,13 @@ export default function InstallAppPage() {
     fetch('/api/auth/settings', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!active || !data?.settings?.apkDownloadUrl) return;
-        setApkDownloadUrl(normalizeApkDownloadUrl(data.settings.apkDownloadUrl));
+        if (!active || !data?.settings) return;
+        if (data.settings.apkDownloadUrl) {
+          setApkDownloadUrl(normalizeApkDownloadUrl(data.settings.apkDownloadUrl));
+        }
+        if (data.settings.latestApkVersionName) {
+          setLatestVersionName(normalizeApkVersionName(data.settings.latestApkVersionName));
+        }
       })
       .catch(() => {});
     return () => {
@@ -228,7 +236,7 @@ export default function InstallAppPage() {
             </div>
 
             <div className="px-5 sm:px-7 border-r border-white/15 shrink-0">
-              <p className="font-bold text-white">v1.2</p>
+              <p className="font-bold text-white">v{latestVersionName}</p>
               <p className="text-[11px] text-neutral-400 mt-0.5">Android 7.0+</p>
             </div>
 
@@ -355,7 +363,7 @@ export default function InstallAppPage() {
               <dt className="text-[11px] uppercase tracking-wider text-neutral-500 font-semibold">
                 Version
               </dt>
-              <dd className="text-white font-semibold mt-0.5">1.2 (APK)</dd>
+              <dd className="text-white font-semibold mt-0.5">{latestVersionName} (APK)</dd>
             </div>
             <div>
               <dt className="text-[11px] uppercase tracking-wider text-neutral-500 font-semibold">

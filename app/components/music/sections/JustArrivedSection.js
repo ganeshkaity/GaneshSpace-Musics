@@ -16,6 +16,7 @@ import {
   Pause,
   Play,
   Plus,
+  Share2,
   Shuffle,
   X,
 } from 'lucide-react';
@@ -119,6 +120,7 @@ export default function JustArrivedSection() {
     favoriteIds,
     toggleFavorite,
     openPlaylistPicker,
+    openShareModal,
     settings,
   } = useMusicPlayer();
 
@@ -607,6 +609,28 @@ export default function JustArrivedSection() {
                 <button
                   type="button"
                   onClick={() => {
+                    const target = songMenu.song;
+                    setSongMenu(null);
+                    openShareModal({
+                      kind: 'song',
+                      id: target.id,
+                      title: target.title,
+                      subtitle: target.primaryArtistsText || target.subtitle || '',
+                      image: target.image || '',
+                      albumName: target.albumName || '',
+                      durationSec: target.durationSec || 0,
+                      language: target.language || '',
+                    });
+                  }}
+                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left font-semibold transition cursor-pointer"
+                >
+                  <Share2 size={17} className="text-[#1ed760]" />
+                  <span>Share song</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
                     const targetId = songMenu.song.id;
                     setSongMenu(null);
                     router.push(`/musics/song/${encodeURIComponent(targetId)}`);
@@ -686,6 +710,27 @@ export default function JustArrivedSection() {
                 >
                   <ListPlus size={17} className="text-neutral-300" />
                   <span>Add all to queue</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const card = cardMenu;
+                    setCardMenu(null);
+                    openShareModal({
+                      kind: 'playlist',
+                      id: card.language,
+                      title: `${card.label} Just Arrived`,
+                      subtitle: `Latest ${card.label} releases`,
+                      image: card.songs?.[0]?.image || '',
+                      url: `/musics/language/${encodeURIComponent(card.language)}`,
+                      tracks: (card.songs || []).slice(0, 4),
+                    });
+                  }}
+                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left font-semibold transition cursor-pointer"
+                >
+                  <Share2 size={17} className="text-[#1ed760]" />
+                  <span>Share {cardMenu.label} card</span>
                 </button>
 
                 <button

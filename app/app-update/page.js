@@ -143,11 +143,6 @@ export default function AppUpdatePage() {
               <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white leading-tight">
                 Update GS Music to continue
               </h1>
-              <p className="text-sm text-neutral-400 leading-relaxed max-w-2xl">
-                This version of the Android app is outdated and no longer supported. Install the
-                latest release to keep streaming music reliably, including background screen-off
-                playback.
-              </p>
             </div>
           </div>
 
@@ -165,7 +160,6 @@ export default function AppUpdatePage() {
                 Latest
               </p>
               <p className="font-bold text-[#1ed760] mt-0.5 inline-flex items-center gap-1.5">
-                <ArrowRight size={13} />
                 <span>v{latestVersionName}</span>
               </p>
             </div>

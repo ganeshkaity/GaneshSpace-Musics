@@ -3,7 +3,12 @@ import Link from 'next/link';
 import { ArrowLeft, CheckCircle2, Download, Music2 } from 'lucide-react';
 import BrandLogo from '../components/music/BrandLogo';
 import { firestoreGetDoc } from '../lib/music/firebaseAdmin';
-import { DEFAULT_APK_DOWNLOAD_URL, normalizeApkDownloadUrl } from '../lib/auth/authSettings';
+import {
+  DEFAULT_APK_DOWNLOAD_URL,
+  DEFAULT_LATEST_APK_VERSION_NAME,
+  normalizeApkDownloadUrl,
+  normalizeApkVersionName,
+} from '../lib/auth/authSettings';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,6 +22,9 @@ export default async function DownloadSuccessPage() {
   const apkDownloadUrl = doc?.apkDownloadUrl
     ? normalizeApkDownloadUrl(doc.apkDownloadUrl)
     : DEFAULT_APK_DOWNLOAD_URL;
+  const latestVersionName = doc?.latestApkVersionName
+    ? normalizeApkVersionName(doc.latestApkVersionName)
+    : DEFAULT_LATEST_APK_VERSION_NAME;
 
   return (
     <div className="min-h-screen bg-[#121212] text-neutral-100 flex flex-col">
@@ -60,7 +68,7 @@ export default async function DownloadSuccessPage() {
             Your download has started
           </h1>
           <p className="text-sm sm:text-base text-neutral-300 leading-relaxed">
-            <strong className="text-white">GS_Music.apk</strong> (v1.2) is downloading to your
+            <strong className="text-white">GS_Music.apk</strong> (v{latestVersionName}) is downloading to your
             device. Once finished, open the APK file from your notification shade or Downloads
             folder to install GaneshSpace Music.
           </p>

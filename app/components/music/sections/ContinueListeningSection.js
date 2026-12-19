@@ -13,6 +13,7 @@ import {
   Pause,
   Play,
   Plus,
+  Share2,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
@@ -37,6 +38,7 @@ export default function ContinueListeningSection({ tracks = [] }) {
     settings,
     toggleFavorite,
     openPlaylistPicker,
+    openShareModal,
   } = useMusicPlayer();
 
   const [menuState, setMenuState] = useState(null); // { song, top, right }
@@ -367,6 +369,26 @@ export default function ContinueListeningSection({ tracks = [] }) {
             >
               <Plus size={14} className="text-neutral-300" />
               <span>Add to playlist</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                openShareModal({
+                  kind: 'song',
+                  id: menuState.song.id,
+                  title: menuState.song.title,
+                  subtitle: menuState.song.primaryArtistsText || menuState.song.subtitle || '',
+                  image: menuState.song.image || '',
+                  albumName: menuState.song.albumName || '',
+                  durationSec: menuState.song.durationSec || 0,
+                  language: menuState.song.language || '',
+                });
+                setMenuState(null);
+              }}
+              className="w-full px-3 py-2 text-left hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+            >
+              <Share2 size={14} className="text-[#1ed760]" />
+              <span>Share song</span>
             </button>
             <Link
               href={`/musics/song/${encodeURIComponent(menuState.song.id)}`}

@@ -13,12 +13,18 @@ import {
   Pause,
   Play,
   Plus,
+  Share2,
   X,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import { formatCompactCount } from '../../../lib/music/matchers';
 
-export default function SongCard({ song, queueContext = null, showPlayCount = false }) {
+export default function SongCard({
+  song,
+  queueContext = null,
+  showPlayCount = false,
+  playCountPosition = 'right',
+}) {
   const router = useRouter();
   const {
     currentTrack,
@@ -29,6 +35,7 @@ export default function SongCard({ song, queueContext = null, showPlayCount = fa
     favoriteIds,
     toggleFavorite,
     openPlaylistPicker,
+    openShareModal,
   } = useMusicPlayer();
   const [menuOpen, setMenuOpen] = useState(false);
   const [queuedNext, setQueuedNext] = useState(false);
@@ -95,7 +102,9 @@ export default function SongCard({ song, queueContext = null, showPlayCount = fa
 
           {showPlayCount && Number(song.playCount) > 0 && (
             <span
-              className="absolute top-1.5 right-1.5 z-10 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm text-[10px] font-bold text-white tracking-tight leading-none pointer-events-none"
+              className={`absolute top-1.5 ${
+                playCountPosition === 'left' ? 'left-1.5' : 'right-1.5'
+              } z-10 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm text-[10px] font-bold text-white tracking-tight leading-none pointer-events-none`}
               title={`${Number(song.playCount).toLocaleString()} plays`}
             >
               <Play size={9} fill="currentColor" className="text-[#1ed760] shrink-0" />
@@ -237,6 +246,27 @@ export default function SongCard({ song, queueContext = null, showPlayCount = fa
                 >
                   <Plus size={17} className="text-neutral-300" />
                   <span>Add to playlist</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    openShareModal({
+                      kind: 'song',
+                      id: song.id,
+                      title: song.title,
+                      subtitle: song.primaryArtistsText || song.subtitle || '',
+                      image: song.image || '',
+                      albumName: song.albumName || '',
+                      durationSec: song.durationSec || 0,
+                      language: song.language || '',
+                    });
+                  }}
+                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left font-semibold transition cursor-pointer"
+                >
+                  <Share2 size={17} className="text-[#1ed760]" />
+                  <span>Share song</span>
                 </button>
 
                 <button

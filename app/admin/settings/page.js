@@ -481,7 +481,7 @@ export default function AdminSettingsPage() {
                       Latest Version Label
                     </label>
                     <p className="text-xs text-neutral-400">
-                      Shown on <code className="font-mono text-neutral-300">/app-update</code> and <code className="font-mono text-neutral-300">/app-update/success</code>. Default is {DEFAULT_LATEST_APK_VERSION_NAME}.
+                      Shown on <code className="font-mono text-neutral-300">/install-app</code>, <code className="font-mono text-neutral-300">/success</code>, <code className="font-mono text-neutral-300">/app-update</code>, and <code className="font-mono text-neutral-300">/app-update/success</code>. Default is {DEFAULT_LATEST_APK_VERSION_NAME}.
                     </p>
                     <input
                       id="admin-latest-apk-vname"

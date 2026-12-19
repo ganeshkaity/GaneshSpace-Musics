@@ -145,6 +145,8 @@ function LanguageDiscoveryContent() {
                   song={song}
                   index={idx}
                   queueContext={songs}
+                  compactMenu
+                  hideIndex
                 />
               ))
             ) : (

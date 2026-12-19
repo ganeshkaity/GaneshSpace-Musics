@@ -24,7 +24,7 @@ import ArtistCircleCard from '../components/music/cards/ArtistCircleCard';
 import { useAuth } from '../context/AuthContext';
 import { useMusicPlayer } from '../context/MusicPlayerContext';
 import { usePwaInstall } from '../context/PwaInstallContext';
-import { SUPPORTED_LANGUAGES } from '../types/music';
+import { APP_VERSION, SUPPORTED_LANGUAGES } from '../types/music';
 
 const GENDER_OPTIONS = [
   'Man',
@@ -330,7 +330,7 @@ function ProfilePageContent() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-0.5">
               <p className="text-sm font-bold text-white">GaneshSpace Music</p>
-              <p className="text-xs text-neutral-500 font-mono">v 2.0.2.4</p>
+              <p className="text-xs text-neutral-500 font-mono">v {APP_VERSION}</p>
             </div>
 
             <button

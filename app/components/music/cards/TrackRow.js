@@ -17,6 +17,7 @@ import {
   Check,
   MoreVertical,
   Info,
+  Share2,
   X,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
@@ -30,6 +31,7 @@ export default function TrackRow({
   showArtwork = true,
   clickToPlay = false,
   compactMenu = false,
+  hideIndex = false,
   onRemove = null,
   onMoveUp = null,
   onMoveDown = null,
@@ -44,6 +46,7 @@ export default function TrackRow({
     favoriteIds,
     toggleFavorite,
     openPlaylistPicker,
+    openShareModal,
   } = useMusicPlayer();
   const [queuedNext, setQueuedNext] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -101,23 +104,25 @@ export default function TrackRow({
         }`}
       >
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={handlePlayTrack}
-            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 text-[11px] sm:text-xs font-mono text-gray-400 hover:text-black hover:bg-sky-400 transition cursor-pointer"
-            title={isCurrent && isPlaying ? 'Pause' : 'Play'}
-          >
-            {isCurrent && isPlaying ? (
-              <Pause size={14} className="text-sky-400 group-hover:text-black" fill="currentColor" />
-            ) : (
-              <>
-                <span className={isCurrent ? 'text-sky-400 font-bold group-hover:hidden' : 'group-hover:hidden'}>
-                  {index + 1}
-                </span>
-                <Play size={14} fill="currentColor" className="hidden group-hover:block ml-0.5" />
-              </>
-            )}
-          </button>
+          {!hideIndex ? (
+            <button
+              type="button"
+              onClick={handlePlayTrack}
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 text-[11px] sm:text-xs font-mono text-gray-400 hover:text-black hover:bg-sky-400 transition cursor-pointer"
+              title={isCurrent && isPlaying ? 'Pause' : 'Play'}
+            >
+              {isCurrent && isPlaying ? (
+                <Pause size={14} className="text-sky-400 group-hover:text-black" fill="currentColor" />
+              ) : (
+                <>
+                  <span className={isCurrent ? 'text-sky-400 font-bold group-hover:hidden' : 'group-hover:hidden'}>
+                    {index + 1}
+                  </span>
+                  <Play size={14} fill="currentColor" className="hidden group-hover:block ml-0.5" />
+                </>
+              )}
+            </button>
+          ) : null}
 
           {showArtwork &&
             (clickToPlay ? (
@@ -398,6 +403,27 @@ export default function TrackRow({
                     <span>Move down</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    openShareModal({
+                      kind: 'song',
+                      id: song.id,
+                      title: song.title,
+                      subtitle: song.primaryArtistsText || song.subtitle || '',
+                      image: song.image || '',
+                      albumName: song.albumName || '',
+                      durationSec: song.durationSec || 0,
+                      language: song.language || '',
+                    });
+                  }}
+                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left font-semibold transition cursor-pointer"
+                >
+                  <Share2 size={17} className="text-[#1ed760]" />
+                  <span>Share song</span>
+                </button>
 
                 <button
                   type="button"

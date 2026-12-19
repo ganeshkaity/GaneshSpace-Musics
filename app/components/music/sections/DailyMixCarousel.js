@@ -1588,7 +1588,6 @@ export default function DailyMixCarousel({
                 {queueModalLoading ? (
                   Array.from({ length: 6 }).map((_, idx) => (
                     <div key={`mq-sk-${idx}`} className="flex items-center gap-3 p-2 animate-pulse">
-                      <div className="w-5 h-3 bg-white/10 rounded" />
                       <div className="w-11 h-11 rounded-md bg-white/10 shrink-0" />
                       <div className="flex-1 space-y-2">
                         <div className="h-3.5 w-2/3 bg-white/10 rounded" />
@@ -1618,18 +1617,6 @@ export default function DailyMixCarousel({
                           isCurrent ? 'bg-white/10' : 'hover:bg-white/[0.06]'
                         }`}
                       >
-                        <span className="w-5 text-[11px] font-mono text-neutral-500 text-center shrink-0">
-                          {isCurrent ? (
-                            isPlaying ? (
-                              <Pause size={13} className="inline text-[#1ed760]" />
-                            ) : (
-                              <Play size={13} className="inline text-[#1ed760]" />
-                            )
-                          ) : (
-                            idx + 1
-                          )}
-                        </span>
-
                         <div className="w-11 h-11 rounded-md overflow-hidden bg-white/5 shrink-0">
                           {song.image ? (
                             <img

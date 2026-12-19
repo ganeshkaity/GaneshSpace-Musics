@@ -61,6 +61,7 @@ function AlbumDetailsContent() {
     togglePlayPause,
     playAlbumOrPlaylist,
     openPlaylistPicker,
+    openShareModal,
     playlists: userPlaylists,
     createPlaylist,
     deletePlaylist,
@@ -181,20 +182,16 @@ function AlbumDetailsContent() {
     [currentTrack, tracks]
   );
 
-  const handleShareAlbum = async () => {
-    if (typeof window === 'undefined') return;
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: album?.title || 'GaneshSpace Album',
-          url: window.location.href,
-        });
-      } else {
-        await navigator.clipboard.writeText(window.location.href);
-        setCopiedShare(true);
-        setTimeout(() => setCopiedShare(false), 1800);
-      }
-    } catch {}
+  const handleShareAlbum = () => {
+    if (!album) return;
+    openShareModal({
+      kind: 'album',
+      id: album.id,
+      title: album.title || 'GaneshSpace Album',
+      subtitle: album.primaryArtistsText || album.subtitle || `${tracks.length} tracks`,
+      image: album.image || tracks[0]?.image || '',
+      tracks: tracks.slice(0, 4),
+    });
   };
 
   const handleDownloadTrack = async (track) => {
@@ -598,21 +595,6 @@ function AlbumDetailsContent() {
                         className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer"
                         title={isCurrent && isPlaying ? 'Pause Track' : `Play ${track.title}`}
                       >
-                        <span className="w-7 text-center text-xs font-mono text-white/55 shrink-0 flex items-center justify-center">
-                          {isCurrent ? (
-                            isPlaying ? (
-                              <Radio size={14} className="text-[#1ed760] animate-pulse" />
-                            ) : (
-                              <Play size={13} fill="currentColor" className="text-[#1ed760]" />
-                            )
-                          ) : (
-                            <>
-                              <span className="group-hover:hidden">{idx + 1}</span>
-                              <Play size={13} fill="currentColor" className="hidden group-hover:block text-white" />
-                            </>
-                          )}
-                        </span>
-
                         <div className="min-w-0 flex-1">
                           <p
                             className={`text-sm sm:text-base font-bold truncate ${
@@ -688,6 +670,26 @@ function AlbumDetailsContent() {
                                 >
                                   <Download size={14} />
                                   <span>Download Song</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    openShareModal({
+                                      kind: 'song',
+                                      id: track.id,
+                                      title: track.title,
+                                      subtitle: track.primaryArtistsText || track.subtitle || '',
+                                      image: track.image || album?.image || '',
+                                      albumName: album?.title || track.albumName || '',
+                                      durationSec: track.durationSec || 0,
+                                      language: track.language || '',
+                                    });
+                                    setActiveTrackMenu(null);
+                                  }}
+                                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-white/10 font-semibold text-[#1ed760] text-left cursor-pointer"
+                                >
+                                  <Share2 size={14} />
+                                  <span>Share Song</span>
                                 </button>
                                 <Link
                                   href={`/musics/song/${encodeURIComponent(track.id)}`}

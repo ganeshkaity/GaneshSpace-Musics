@@ -140,6 +140,8 @@ function MoodDiscoveryContent() {
                   song={song}
                   index={idx}
                   queueContext={songs}
+                  compactMenu
+                  hideIndex
                 />
               ))
             ) : (

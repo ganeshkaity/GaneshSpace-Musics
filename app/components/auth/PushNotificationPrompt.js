@@ -2,8 +2,9 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Bell, Loader2, X } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import BrandLogo from '../music/BrandLogo';
 import { getCookieConsentState } from './CookieConsentBanner';
 import {
   getPushConsentState,
@@ -69,6 +70,23 @@ export default function PushNotificationPrompt() {
     };
   }, [uid]);
 
+  useEffect(() => {
+    if (!visible || typeof document === 'undefined') return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !busy) {
+        setPushConsentState('declined');
+        setVisible(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [visible, busy]);
+
   if (!visible) return null;
 
   const handleAllow = async () => {
@@ -91,61 +109,69 @@ export default function PushNotificationPrompt() {
   return (
     <div
       role="dialog"
-      aria-label="Push Notification Consent"
-      className="fixed bottom-24 md:bottom-6 right-3 sm:right-6 left-3 sm:left-auto sm:max-w-sm z-[150] bg-[#161a17] border border-white/15 rounded-xl p-4 sm:p-5 shadow-2xl space-y-3"
+      aria-modal="true"
+      aria-label="Turn on notifications"
+      className="fixed inset-0 z-[260] bg-[#121212] text-white flex flex-col items-center justify-between px-6 py-10 overflow-y-auto"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <span className="w-9 h-9 rounded-lg bg-[#1ed760]/15 text-[#1ed760] flex items-center justify-center shrink-0">
-            <Bell size={18} />
-          </span>
-          <div>
-            <h3 className="text-sm font-bold text-white">Enable Push Notifications?</h3>
-            <p className="text-[11px] text-neutral-400">
-              Song drops, catchy mood vibes &amp; visual banners
-            </p>
+      <div className="h-4 shrink-0" aria-hidden="true" />
+
+      <div className="w-full max-w-sm flex flex-col items-center text-center my-auto space-y-6">
+        {/* Stacked Notification Preview Illustration (GS Music Theme) */}
+        <div className="relative w-56 h-[86px] mb-2 select-none" aria-hidden="true">
+          <div className="absolute left-4 right-4 top-0 h-14 rounded-lg bg-[#222222] border border-white/[0.06]" />
+          <div className="absolute left-2 right-2 top-2 h-14 rounded-lg bg-[#1d1d1d] border border-white/[0.08]" />
+          <div className="relative top-4 w-full rounded-lg bg-[#f4f4f4] px-3.5 py-3 text-left flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <BrandLogo size={18} />
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-600">
+                GS MUSIC
+              </span>
+            </div>
+            <div className="h-2 w-full rounded-sm bg-neutral-300" />
+            <div className="h-2 w-2/3 rounded-sm bg-neutral-300" />
           </div>
         </div>
-        <button
-          type="button"
-          onClick={handleDecline}
-          className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
-          aria-label="Dismiss notification prompt"
-        >
-          <X size={16} />
-        </button>
+
+        <div className="space-y-2.5 pt-2">
+          <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+            Turn on notifications
+          </h2>
+          <p className="text-sm sm:text-[15px] text-neutral-300 leading-relaxed max-w-xs mx-auto">
+            Get updates about new song drops, personalized mixes, mood alerts, and more.
+          </p>
+        </div>
+
+        {errMsg && <p className="text-xs text-rose-400 max-w-xs">{errMsg}</p>}
+
+        <div className="w-full max-w-[260px] flex flex-col items-center gap-3 pt-2">
+          <button
+            type="button"
+            onClick={handleAllow}
+            disabled={busy}
+            className="w-full px-6 py-3.5 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] active:scale-[0.99] text-[#0a0a0a] text-sm font-bold transition cursor-pointer inline-flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            {busy && <Loader2 size={15} className="animate-spin" />}
+            <span>Turn on notifications</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDecline}
+            disabled={busy}
+            className="px-6 py-2.5 text-sm font-semibold text-white/90 hover:text-white transition cursor-pointer"
+          >
+            Not now
+          </button>
+        </div>
       </div>
 
-      <p className="text-xs text-neutral-300 leading-relaxed">
-        Allow GaneshSpace Music to send occasional personalized music alerts to this device. You can
-        manage devices and preferences anytime in{' '}
-        <Link href="/setting" className="text-[#1ed760] underline">
-          Account Settings
-        </Link>
-        .
+      <p className="max-w-xs text-center text-xs sm:text-[13px] text-neutral-400 leading-relaxed pt-8 shrink-0">
+        Manage your notification preferences in{' '}
+        <Link href="/setting" onClick={handleDecline} className="text-white underline underline-offset-2 hover:text-[#1ed760]">
+          Settings
+        </Link>{' '}
+        at any time.
       </p>
-
-      {errMsg && <p className="text-xs text-rose-300">{errMsg}</p>}
-
-      <div className="flex items-center justify-end gap-2 pt-1">
-        <button
-          type="button"
-          onClick={handleDecline}
-          disabled={busy}
-          className="px-3.5 py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-xs font-bold text-neutral-200 transition cursor-pointer"
-        >
-          Not Now
-        </button>
-        <button
-          type="button"
-          onClick={handleAllow}
-          disabled={busy}
-          className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
-        >
-          {busy && <Loader2 size={13} className="animate-spin" />}
-          <span>Allow Notifications</span>
-        </button>
-      </div>
     </div>
   );
 }

@@ -212,6 +212,7 @@ export function MusicPlayerProvider({ children }) {
   const [playlists, setPlaylists] = useState([]);
   const [followedArtists, setFollowedArtists] = useState([]);
   const [playlistPickerSong, setPlaylistPickerSong] = useState(null);
+  const [shareItem, setShareItem] = useState(null);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [ytDlpAvailable, setYtDlpAvailable] = useState(false);
 
@@ -2051,6 +2052,9 @@ export function MusicPlayerProvider({ children }) {
     playlistPickerSong,
     openPlaylistPicker: (songOrList) => setPlaylistPickerSong(songOrList),
     closePlaylistPicker: () => setPlaylistPickerSong(null),
+    shareItem,
+    openShareModal: (payload) => setShareItem(payload || null),
+    closeShareModal: () => setShareItem(null),
     settingsModalOpen,
     setSettingsModalOpen,
     ytDlpAvailable,

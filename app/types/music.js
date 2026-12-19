@@ -4,6 +4,8 @@
  * shared across server providers and client UI components.
  */
 
+export const APP_VERSION = '1.5';
+
 export const SUPPORTED_LANGUAGES = [
   { id: 'hindi', label: 'Hindi', nativeLabel: 'हिन्दी', glyph: 'हि', cardBg: 'linear-gradient(135deg, #2b4470 0%, #19263e 100%)' },
   { id: 'english', label: 'English', nativeLabel: 'English', glyph: 'Aa', cardBg: 'linear-gradient(135deg, #6e3b23 0%, #3a1f14 100%)' },

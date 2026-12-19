@@ -471,6 +471,7 @@ function MusicLibraryContent() {
                         queueContext={filteredModalTracks}
                         clickToPlay
                         compactMenu
+                        hideIndex
                         onMoveUp={
                           !activePlaylist.isSmart && !modalTrackQuery && idx > 0
                             ? () => reorderPlaylistTrack(activePlaylist.id, idx, idx - 1)
@@ -721,7 +722,7 @@ function MusicLibraryContent() {
             ) : (
               <div className="space-y-0.5">
                 {favorites.map((song, idx) => (
-                  <TrackRow key={`lib-fav-${song.id}`} song={song} index={idx} queueContext={favorites} />
+                  <TrackRow key={`lib-fav-${song.id}`} song={song} index={idx} queueContext={favorites} hideIndex />
                 ))}
               </div>
             )}
@@ -759,6 +760,7 @@ function MusicLibraryContent() {
                     song={song}
                     index={idx}
                     queueContext={recentlyPlayed}
+                    hideIndex
                   />
                 ))}
               </div>

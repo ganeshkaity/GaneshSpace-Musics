@@ -60,6 +60,7 @@ function ProviderPlaylistContent() {
     togglePlayPause,
     playAlbumOrPlaylist,
     openPlaylistPicker,
+    openShareModal,
     playlists: userPlaylists,
     createPlaylist,
     deletePlaylist,
@@ -264,20 +265,16 @@ function ProviderPlaylistContent() {
     }
   }, [playlist?.id]);
 
-  const handleSharePlaylist = async () => {
-    if (typeof window === 'undefined') return;
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: playlist?.title || 'GaneshSpace Playlist',
-          url: window.location.href,
-        });
-      } else {
-        await navigator.clipboard.writeText(window.location.href);
-        setCopiedShare(true);
-        setTimeout(() => setCopiedShare(false), 1800);
-      }
-    } catch {}
+  const handleSharePlaylist = () => {
+    if (!playlist) return;
+    openShareModal({
+      kind: 'playlist',
+      id: playlist.id,
+      title: playlist.title || 'GaneshSpace Playlist',
+      subtitle: playlist.subtitle || `${tracks.length} tracks`,
+      image: playlist.image || tracks[0]?.image || '',
+      tracks: tracks.slice(0, 4),
+    });
   };
 
   const handleDownloadTrack = async (track) => {
@@ -761,6 +758,26 @@ function ProviderPlaylistContent() {
                               >
                                 <Download size={14} />
                                 <span>Download Song</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  openShareModal({
+                                    kind: 'song',
+                                    id: track.id,
+                                    title: track.title,
+                                    subtitle: track.primaryArtistsText || track.subtitle || '',
+                                    image: track.image || playlist?.image || '',
+                                    albumName: track.albumName || '',
+                                    durationSec: track.durationSec || 0,
+                                    language: track.language || '',
+                                  });
+                                  setActiveTrackMenu(null);
+                                }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-white/10 font-semibold text-[#1ed760] text-left cursor-pointer"
+                              >
+                                <Share2 size={14} />
+                                <span>Share Song</span>
                               </button>
                               <Link
                                 href={`/musics/song/${encodeURIComponent(track.id)}`}

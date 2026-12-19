@@ -19,7 +19,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useMusicPlayer } from '../context/MusicPlayerContext';
 import { usePwaInstall } from '../context/PwaInstallContext';
-import { SUPPORTED_LANGUAGES, MOOD_DISCOVERY_ITEMS } from '../types/music';
+import { APP_VERSION, SUPPORTED_LANGUAGES, MOOD_DISCOVERY_ITEMS } from '../types/music';
 import AuthGuard from '../components/auth/AuthGuard';
 import MusicNavbar from '../components/music/MusicNavbar';
 import BrandLogo from '../components/music/BrandLogo';
@@ -665,6 +665,8 @@ function MusicsHomeContent() {
                 key={`weekly-${song.id}`}
                 song={song}
                 rank={idx + 1}
+                showPlayCount
+                playCountPosition="left"
                 queueContext={mostPlayedWeekly}
               />
             ))
@@ -863,7 +865,7 @@ function MusicsHomeContent() {
                   <span className="text-base font-black tracking-tight text-white block">
                     GaneshSpace <span className="text-[#1ed760]">Music</span>
                   </span>
-                  <span className="text-[11px] font-mono text-neutral-500">v 2.0.2.4</span>
+                  <span className="text-[11px] font-mono text-neutral-500">v {APP_VERSION}</span>
                 </div>
               </div>
               <p className="text-xs text-neutral-400 leading-relaxed max-w-xs">
