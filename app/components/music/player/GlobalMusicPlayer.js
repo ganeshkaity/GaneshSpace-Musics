@@ -43,6 +43,11 @@ import {
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import { useAuth } from '../../../context/AuthContext';
 import { formatCompactCount, formatDurationCompact } from '../../../lib/music/matchers';
+import {
+  buildOpenInTwaIntentUrl,
+  openBackgroundActivityModal,
+  useTwaEnvironment,
+} from '../../common/BackgroundActivityModal';
 import { useDominantColor } from '../../../hooks/music/useDominantColor';
 import PlaylistModal from './PlaylistModal';
 import MusicSettingsModal from './MusicSettingsModal';
@@ -250,33 +255,11 @@ export default function GlobalMusicPlayer() {
   const [showQueueSheet, setShowQueueSheet] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [downloadingSong, setDownloadingSong] = useState(false);
-  const [twaBatteryRestricted, setTwaBatteryRestricted] = useState(false);
-
-  // Read Android TWA's real battery optimization status synced by TwaUpdateGate / ?twa_battery=...
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const STORAGE_KEY = 'gs_twa_battery_status_v1';
-    const syncBatteryStatus = () => {
-      try {
-        const url = new URL(window.location.href);
-        const param = url.searchParams.get('twa_battery');
-        if (param === 'exempt' || param === 'restricted' || param === 'unsupported') {
-          window.sessionStorage.setItem(STORAGE_KEY, param);
-          window.sessionStorage.setItem('gs_is_twa_v1', '1');
-          url.searchParams.delete('twa_battery');
-          const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
-          window.history.replaceState(window.history.state, '', cleanUrl);
-        }
-        const stored = window.sessionStorage.getItem(STORAGE_KEY);
-        setTwaBatteryRestricted(stored === 'restricted');
-      } catch {
-        setTwaBatteryRestricted(false);
-      }
-    };
-    syncBatteryStatus();
-    window.addEventListener('gs_twa_status_updated', syncBatteryStatus);
-    return () => window.removeEventListener('gs_twa_status_updated', syncBatteryStatus);
-  }, [pathname]);
+  const {
+    isBatteryRestricted: twaBatteryRestricted,
+    isAndroidBrowser,
+    isTwaInstalled,
+  } = useTwaEnvironment();
 
   // Lyrics state (automatically fetched as soon as song playback starts)
   const [lyricsData, setLyricsData] = useState(null);
@@ -1491,13 +1474,43 @@ export default function GlobalMusicPlayer() {
                     <AlertTriangle size={12} className="shrink-0 mt-0.5 text-amber-400/90" />
                     <span>
                       Background playback may stop when the screen is off.{' '}
-                      <a
-                        href="intent://battery-settings#Intent;scheme=gsmusic;package=com.ganeshspace.musics;end"
-                        className="text-[#1ed760] hover:text-[#1fdf64] underline underline-offset-2 font-semibold cursor-pointer"
+                      <button
+                        type="button"
+                        onClick={openBackgroundActivityModal}
+                        className="text-[#1ed760] hover:text-[#1fdf64] underline underline-offset-2 font-semibold cursor-pointer inline"
                       >
                         Enable Background Activity
-                      </a>
+                      </button>
                     </span>
+                  </p>
+                )}
+
+                {!twaBatteryRestricted && isAndroidBrowser && !playbackError && (
+                  <p className="flex items-start gap-1.5 text-[11px] leading-snug text-amber-300/85">
+                    <AlertTriangle size={12} className="shrink-0 mt-0.5 text-amber-400/90" />
+                    {isTwaInstalled ? (
+                      <span>
+                        App is already installed.{' '}
+                        <a
+                          href={buildOpenInTwaIntentUrl(pathname || '/musics')}
+                          className="text-[#1ed760] hover:text-[#1fdf64] underline underline-offset-2 font-semibold cursor-pointer"
+                        >
+                          Open in app
+                        </a>
+                      </span>
+                    ) : (
+                      <span>
+                        For better playback and lock screen playback,{' '}
+                        <Link
+                          href="/install-app"
+                          onClick={() => setIsExpanded(false)}
+                          className="text-[#1ed760] hover:text-[#1fdf64] underline underline-offset-2 font-semibold cursor-pointer"
+                        >
+                          install GS Music app
+                        </Link>
+                        .
+                      </span>
+                    )}
                   </p>
                 )}
 

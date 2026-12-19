@@ -7,6 +7,8 @@ import GlobalMusicPlayer from './components/music/player/GlobalMusicPlayer';
 import { PushNotificationRuntime } from './components/auth/PushNotificationPrompt';
 import OfflineRuntime from './components/common/OfflineRuntime';
 import TwaUpdateGate from './components/common/TwaUpdateGate';
+import BackgroundActivityModal from './components/common/BackgroundActivityModal';
+import MobileInstallPrompt from './components/common/MobileInstallPrompt';
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -63,6 +65,8 @@ export default function RootLayout({ children }) {
               <PushNotificationRuntime />
               <OfflineRuntime />
               <TwaUpdateGate />
+              <BackgroundActivityModal />
+              <MobileInstallPrompt />
             </MusicPlayerProvider>
           </AuthProvider>
         </PwaInstallProvider>

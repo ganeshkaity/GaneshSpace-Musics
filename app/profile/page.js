@@ -5,10 +5,12 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
+  AlertTriangle,
   CheckCircle2,
   Compass,
   Download,
   Edit3,
+  ExternalLink,
   Heart,
   LogOut,
   Settings,
@@ -24,6 +26,11 @@ import ArtistCircleCard from '../components/music/cards/ArtistCircleCard';
 import { useAuth } from '../context/AuthContext';
 import { useMusicPlayer } from '../context/MusicPlayerContext';
 import { usePwaInstall } from '../context/PwaInstallContext';
+import {
+  buildOpenInTwaIntentUrl,
+  openBackgroundActivityModal,
+  useTwaEnvironment,
+} from '../components/common/BackgroundActivityModal';
 import { APP_VERSION, SUPPORTED_LANGUAGES } from '../types/music';
 
 const GENDER_OPTIONS = [
@@ -40,6 +47,7 @@ function ProfilePageContent() {
   const { currentUser, userProfile, updateUserProfile, logout } = useAuth();
   const { favorites, playlists, recentlyPlayed, followedArtists } = useMusicPlayer();
   const { isInstalled, installReady } = usePwaInstall();
+  const { isBatteryRestricted, isAndroidBrowser, isTwaInstalled } = useTwaEnvironment();
 
   const isEditOpen = searchParams?.get('edit_profile') === 'true';
 
@@ -176,6 +184,30 @@ function ProfilePageContent() {
             <CheckCircle2 size={15} className="text-[#1ed760]" />
             <span>{statusMsg}</span>
           </div>
+        )}
+
+        {/* Background Activity Warning (TWA restricted mode) */}
+        {isBatteryRestricted && (
+          <section className="pl-3.5 py-2.5 border-l-2 border-amber-400/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle size={16} className="text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="text-sm font-bold text-white">
+                  Background activity is restricted
+                </p>
+                <p className="text-xs text-neutral-300 leading-relaxed">
+                  Background playback may stop when the screen is off. Enable background activity so music keeps playing without interruption.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={openBackgroundActivityModal}
+              className="self-start sm:self-auto px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-[#0a0a0a] text-xs font-bold shrink-0 transition cursor-pointer"
+            >
+              Enable Background Activity
+            </button>
+          </section>
         )}
 
         {/* Action Buttons Row (Rectangular rounded-lg buttons, NO rounded-full pills) */}
@@ -343,16 +375,28 @@ function ProfilePageContent() {
             </button>
           </div>
 
-          {installReady && !isInstalled && (
+          {isAndroidBrowser && isTwaInstalled ? (
             <div className="pt-1">
-              <Link
-                href="/install-app"
+              <a
+                href={buildOpenInTwaIntentUrl('/profile')}
                 className="px-4 py-2.5 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition"
               >
-                <Download size={15} />
-                <span>Install App</span>
-              </Link>
+                <ExternalLink size={15} />
+                <span>Open in App</span>
+              </a>
             </div>
+          ) : (
+            installReady && !isInstalled && (
+              <div className="pt-1">
+                <Link
+                  href="/install-app"
+                  className="px-4 py-2.5 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition"
+                >
+                  <Download size={15} />
+                  <span>Install App</span>
+                </Link>
+              </div>
+            )
           )}
         </footer>
       </div>

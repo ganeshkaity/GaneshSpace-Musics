@@ -576,10 +576,10 @@ export default function ShareModal({ item, onClose }) {
         );
         ctx.restore();
       } else if (resolvedStyle === 'poster') {
-        const cardW = isWide ? H * 0.68 : isSquare ? W * 0.68 : W * 0.72;
-        const pad = Math.round(cardW * 0.068);
+        const cardW = isWide ? H * 0.72 : isSquare ? W * 0.72 : W * 0.88;
+        const pad = Math.round(cardW * 0.036);
         const artSize = cardW - pad * 2;
-        const cardH = artSize + pad * 2 + Math.round(cardW * 0.28);
+        const cardH = artSize + pad * 2 + Math.round(cardW * 0.27);
         const cx = (W - cardW) / 2;
         const cy = (H - cardH) / 2;
 
@@ -590,35 +590,32 @@ export default function ShareModal({ item, onClose }) {
         const cardIsLight = isLightColor(cardBg);
 
         ctx.save();
-        ctx.shadowColor = 'rgba(0,0,0,0.34)';
-        ctx.shadowBlur = 44;
-        ctx.shadowOffsetY = 18;
         ctx.fillStyle = cardBg;
-        drawRoundedRect(ctx, cx, cy, cardW, cardH, Math.round(cardW * 0.048));
+        drawRoundedRect(ctx, cx, cy, cardW, cardH, Math.round(cardW * 0.04));
         ctx.fill();
         ctx.restore();
 
-        drawCoverImage(ctx, coverImg, cx + pad, cy + pad, artSize, artSize, Math.round(cardW * 0.032));
+        drawCoverImage(ctx, coverImg, cx + pad, cy + pad, artSize, artSize, Math.round(cardW * 0.022));
 
-        const textTop = cy + pad + artSize + Math.round(cardW * 0.055);
+        const textTop = cy + pad + artSize + Math.round(cardW * 0.045);
         ctx.fillStyle = cardIsLight ? '#111111' : '#ffffff';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
-        ctx.font = `900 ${Math.round(cardW * 0.074)}px Inter, system-ui, sans-serif`;
+        ctx.font = `900 ${Math.round(cardW * 0.072)}px Inter, system-ui, sans-serif`;
         ctx.fillText(truncateText(ctx, item.title, artSize), cx + pad, textTop);
 
         ctx.fillStyle = cardIsLight ? '#525252' : 'rgba(255,255,255,0.72)';
-        ctx.font = `500 ${Math.round(cardW * 0.045)}px Inter, system-ui, sans-serif`;
+        ctx.font = `500 ${Math.round(cardW * 0.044)}px Inter, system-ui, sans-serif`;
         ctx.fillText(
           truncateText(ctx, item.subtitle || kindLabel, artSize),
           cx + pad,
-          textTop + Math.round(cardW * 0.095)
+          textTop + Math.round(cardW * 0.09)
         );
 
         drawBrandLogo(
           cx + pad,
-          cy + cardH - pad - Math.round(cardW * 0.072),
-          Math.round(cardW * 0.07),
+          cy + cardH - pad - Math.round(cardW * 0.068),
+          Math.round(cardW * 0.066),
           cardIsLight
         );
       } else {
