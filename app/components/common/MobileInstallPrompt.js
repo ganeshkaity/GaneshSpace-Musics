@@ -161,8 +161,29 @@ export default function MobileInstallPrompt() {
 
   useEffect(() => {
     if (mode !== 'install' || typeof document === 'undefined') return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const html = document.documentElement;
+    const body = document.body;
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+    const prevBodyPosition = body.style.position;
+    const prevBodyTop = body.style.top;
+    const prevBodyLeft = body.style.left;
+    const prevBodyRight = body.style.right;
+    const prevBodyWidth = body.style.width;
+
+    html.style.overflow = 'hidden';
+    html.style.overscrollBehavior = 'none';
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.left = '0';
+    body.style.right = '0';
+    body.style.width = '100%';
+
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         snoozeInstallPrompt();
@@ -171,7 +192,16 @@ export default function MobileInstallPrompt() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      html.style.overflow = prevHtmlOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.overflow = prevBodyOverflow;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+      body.style.position = prevBodyPosition;
+      body.style.top = prevBodyTop;
+      body.style.left = prevBodyLeft;
+      body.style.right = prevBodyRight;
+      body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [mode]);
@@ -268,7 +298,7 @@ export default function MobileInstallPrompt() {
       role="dialog"
       aria-modal="true"
       aria-label="Get the GS Music app"
-      className="fixed inset-0 z-[255] bg-[#121212] text-white flex flex-col justify-between px-6 py-9 overflow-y-auto"
+      className="fixed inset-0 z-[255] bg-[#121212] text-white flex flex-col justify-between px-6 py-7 overflow-y-auto overscroll-contain no-scrollbar"
     >
       <div className="max-w-sm w-full mx-auto flex items-center gap-2.5 shrink-0">
         <BrandLogo size={26} />

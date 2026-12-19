@@ -246,24 +246,37 @@ body > * {
   outline: none;
 }
 
-/* Custom Scrollbars */
+/* Custom Scrollbars (GS Music #121212 / #1ed760 Theme) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) #121212;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b111e;
+  background: #121212;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(124, 92, 255, 0.3);
-  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 2px solid #121212;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(168, 85, 247, 0.6);
-  box-shadow: 0 0 12px rgba(168, 85, 247, 0.8);
+  background: rgba(30, 215, 96, 0.65);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: #1ed760;
+}
+
+::-webkit-scrollbar-corner {
+  background: #121212;
 }
 
 /* Hide scrollbars for slick sliders while retaining scroll function */

@@ -774,22 +774,23 @@ function LoginPageContent() {
           </Link>
         </div>
 
-        {installReady && !isInstalled && (
-          <div className="mt-6">
-            <Link
-              href="/install-app"
-              className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold inline-flex items-center gap-2 transition"
-            >
-              <Download size={14} />
-              <span>Install App</span>
-            </Link>
-          </div>
-        )}
       </div>
 
       <footer className="mt-10 text-center text-[11px] text-neutral-500">
         GaneshSpace Music &bull; Personalized streaming experience
       </footer>
+
+      {installReady && !isInstalled && (
+        <div className="mt-6 flex justify-center w-full">
+          <Link
+            href="/install-app"
+            className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold inline-flex items-center gap-2 transition"
+          >
+            <Download size={14} />
+            <span>Install App</span>
+          </Link>
+        </div>
+      )}
     </div>
   );
 }

@@ -39,6 +39,8 @@ import {
   User,
   ChevronRight,
   AlertTriangle,
+  PanelBottom,
+  PictureInPicture2,
 } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
 import { useAuth } from '../../../context/AuthContext';
@@ -431,9 +433,23 @@ export default function GlobalMusicPlayer() {
     setDragTranslateY(0);
   };
 
-  // Floating mini-player drag coordinates
-  const [floatingPos, setFloatingPos] = useState({ x: 16, y: 120 });
-  const dragStateRef = useRef({ dragging: false, offsetX: 0, offsetY: 0 });
+  // Floating mini-player magnetic side-snapping coordinates & drag state
+  const FLOATING_PILL_W = 176;
+  const FLOATING_PILL_H = 52;
+  const FLOATING_SIDE_MARGIN = 12;
+  const FLOATING_POS_STORAGE_KEY = 'gs_floating_pill_pos_v1';
+  const [floatingPos, setFloatingPos] = useState({ x: 12, y: 160, side: 'right' });
+  const [isFloatingDragging, setIsFloatingDragging] = useState(false);
+  const dragStateRef = useRef({
+    dragging: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    offsetX: 0,
+    offsetY: 0,
+    currX: 12,
+    currY: 160,
+  });
 
   const playerArtistsList = useMemo(() => {
     if (!currentTrack) return [];
@@ -468,12 +484,44 @@ export default function GlobalMusicPlayer() {
     router.push(href);
   };
 
+  const computeSnappedFloatingPos = (rawX, rawY, forcedSide = null) => {
+    const w = typeof window !== 'undefined' ? window.innerWidth : 390;
+    const h = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const side =
+      forcedSide === 'left' || forcedSide === 'right'
+        ? forcedSide
+        : rawX + FLOATING_PILL_W / 2 < w / 2
+          ? 'left'
+          : 'right';
+    const x =
+      side === 'left'
+        ? FLOATING_SIDE_MARGIN
+        : Math.max(FLOATING_SIDE_MARGIN, w - FLOATING_PILL_W - FLOATING_SIDE_MARGIN);
+    const maxY = Math.max(68, h - FLOATING_PILL_H - 20);
+    const y = Math.min(maxY, Math.max(68, rawY));
+    return { x, y, side };
+  };
+
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    setFloatingPos({
-      x: Math.max(12, window.innerWidth - 332),
-      y: Math.max(76, window.innerHeight - 96),
-    });
+    if (typeof window === 'undefined') return undefined;
+    let initialSide = 'right';
+    let initialY = window.innerHeight - FLOATING_PILL_H - 88;
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(FLOATING_POS_STORAGE_KEY) || 'null');
+      if (saved && (saved.side === 'left' || saved.side === 'right')) {
+        initialSide = saved.side;
+      }
+      if (saved && Number.isFinite(Number(saved.y))) {
+        initialY = Number(saved.y);
+      }
+    } catch {}
+    setFloatingPos(computeSnappedFloatingPos(0, initialY, initialSide));
+
+    const onResize = () => {
+      setFloatingPos((prev) => computeSnappedFloatingPos(prev.x, prev.y, prev.side));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
 
   // Lock background page scroll & disable mobile pull-to-refresh whenever expanded player or fullscreen lyrics is open
@@ -814,36 +862,67 @@ export default function GlobalMusicPlayer() {
     }
   };
 
-  // Floating mini-player drag handlers
+  // Floating mini-player magnetic drag handlers (tap to expand, drag & snap to left/right edge)
   const handleFloatingPointerDown = (e) => {
     if (typeof window === 'undefined') return;
+    if (e.target.closest('button')) return;
+    e.preventDefault();
     dragStateRef.current = {
       dragging: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
       offsetX: e.clientX - floatingPos.x,
       offsetY: e.clientY - floatingPos.y,
+      currX: floatingPos.x,
+      currY: floatingPos.y,
     };
+    setIsFloatingDragging(true);
   };
 
   useEffect(() => {
     const onMove = (e) => {
-      if (!dragStateRef.current.dragging) return;
-      const maxX = Math.max(12, window.innerWidth - 300);
-      const maxY = Math.max(64, window.innerHeight - 90);
-      setFloatingPos({
-        x: Math.min(maxX, Math.max(8, e.clientX - dragStateRef.current.offsetX)),
-        y: Math.min(maxY, Math.max(56, e.clientY - dragStateRef.current.offsetY)),
-      });
+      const st = dragStateRef.current;
+      if (!st.dragging) return;
+      if (Math.hypot(e.clientX - st.startX, e.clientY - st.startY) > 6) {
+        st.moved = true;
+      }
+      const maxX = Math.max(FLOATING_SIDE_MARGIN, window.innerWidth - FLOATING_PILL_W - FLOATING_SIDE_MARGIN);
+      const maxY = Math.max(68, window.innerHeight - FLOATING_PILL_H - 20);
+      const nextX = Math.min(maxX, Math.max(FLOATING_SIDE_MARGIN, e.clientX - st.offsetX));
+      const nextY = Math.min(maxY, Math.max(68, e.clientY - st.offsetY));
+      st.currX = nextX;
+      st.currY = nextY;
+      setFloatingPos((prev) => ({ ...prev, x: nextX, y: nextY }));
     };
     const onUp = () => {
-      dragStateRef.current.dragging = false;
+      const st = dragStateRef.current;
+      if (!st.dragging) return;
+      const wasTap = !st.moved;
+      st.dragging = false;
+      setIsFloatingDragging(false);
+      if (wasTap) {
+        setIsExpanded(true);
+        return;
+      }
+      const snapped = computeSnappedFloatingPos(st.currX, st.currY);
+      setFloatingPos(snapped);
+      try {
+        window.localStorage.setItem(
+          FLOATING_POS_STORAGE_KEY,
+          JSON.stringify({ side: snapped.side, y: snapped.y })
+        );
+      } catch {}
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-  return () => {
+    window.addEventListener('pointercancel', onUp);
+    return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-  }, []);
+  }, [setIsExpanded]);
 
   const handleShareTrack = () => {
     if (!currentTrack) return;
@@ -1635,47 +1714,79 @@ export default function GlobalMusicPlayer() {
                   </div>
                 </div>
 
-                {/* SECONDARY UTILITY ROW (Device/Volume | Share | Queue) */}
+                {/* SECONDARY UTILITY ROW (Device/Volume + Mini-Player Style | Share | Queue) */}
                 <div className="flex items-center justify-between pt-1 relative">
-                  <div className="relative">
+                  <div className="flex items-center gap-3">
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowVolumePopover((v) => !v)}
+                        className="p-2 -ml-2 text-white/80 hover:text-white transition cursor-pointer"
+                        title="Audio Output & Volume"
+                      >
+                        <MonitorSpeaker size={19} />
+                      </button>
+
+                      {showVolumePopover && (
+                        <>
+                          <div className="fixed inset-0 z-40" onClick={() => setShowVolumePopover(false)} />
+                          <div className="absolute left-0 bottom-full mb-2 w-60 rounded-2xl bg-[#181818]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-3.5 z-50 space-y-3" data-no-gesture="true">
+                            <div className="flex items-center justify-between text-xs font-bold">
+                              <span>Playback Volume</span>
+                              <button
+                                type="button"
+                                onClick={toggleMute}
+                                className="text-gray-300 hover:text-white cursor-pointer"
+                              >
+                                {isMuted || volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                              </button>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              value={isMuted ? 0 : volume}
+                              onChange={(e) => setVolume(Number(e.target.value))}
+                              className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/20 accent-[#1ed760]"
+                            />
+                            <p className="text-[10px] text-gray-400">
+                              Stream: {effectiveSource.sourceLabel} ({settings.audioQuality})
+                            </p>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
                     <button
                       type="button"
-                      onClick={() => setShowVolumePopover((v) => !v)}
-                      className="p-2 -ml-2 text-white/80 hover:text-white transition cursor-pointer"
-                      title="Audio Output & Volume"
+                      onClick={() =>
+                        saveSettings({
+                          miniPlayerMode: settings.miniPlayerMode === 'floating' ? 'bar' : 'floating',
+                        })
+                      }
+                      className={`p-2 transition cursor-pointer ${
+                        settings.miniPlayerMode === 'floating'
+                          ? 'text-[#1ed760] hover:text-[#1fdf64]'
+                          : 'text-white/80 hover:text-white'
+                      }`}
+                      title={
+                        settings.miniPlayerMode === 'floating'
+                          ? 'Mini-player: Floating Pill (click to switch to Bottom Dock)'
+                          : 'Mini-player: Bottom Dock (click to switch to Floating Pill)'
+                      }
+                      aria-label={
+                        settings.miniPlayerMode === 'floating'
+                          ? 'Switch mini-player to bottom dock'
+                          : 'Switch mini-player to floating pill'
+                      }
                     >
-                      <MonitorSpeaker size={19} />
+                      {settings.miniPlayerMode === 'floating' ? (
+                        <PictureInPicture2 size={19} />
+                      ) : (
+                        <PanelBottom size={19} />
+                      )}
                     </button>
-
-                    {showVolumePopover && (
-                      <>
-                        <div className="fixed inset-0 z-40" onClick={() => setShowVolumePopover(false)} />
-                        <div className="absolute left-0 bottom-full mb-2 w-60 rounded-2xl bg-[#181818]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-3.5 z-50 space-y-3" data-no-gesture="true">
-                          <div className="flex items-center justify-between text-xs font-bold">
-                            <span>Playback Volume</span>
-                            <button
-                              type="button"
-                              onClick={toggleMute}
-                              className="text-gray-300 hover:text-white cursor-pointer"
-                            >
-                              {isMuted || volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
-                            </button>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.02}
-                            value={isMuted ? 0 : volume}
-                            onChange={(e) => setVolume(Number(e.target.value))}
-                            className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/20 accent-[#1ed760]"
-                          />
-                          <p className="text-[10px] text-gray-400">
-                            Stream: {effectiveSource.sourceLabel} ({settings.audioQuality})
-                          </p>
-                        </div>
-                      </>
-                    )}
                   </div>
 
                   <div className="flex items-center gap-4">
@@ -2268,92 +2379,87 @@ export default function GlobalMusicPlayer() {
       {currentTrack && !isExpanded && !isLyricsFullscreen && !isImmersiveVideo && (
         settings.miniPlayerMode === 'floating' ? (
           <div
-            style={{ left: `${floatingPos.x}px`, top: `${floatingPos.y}px` }}
-            className="fixed z-[95] w-[292px] rounded-2xl bg-[#181818]/95 backdrop-blur-2xl border border-white/15 shadow-[0_18px_50px_rgba(0,0,0,0.85)] overflow-hidden text-white select-none"
+            role="button"
+            tabIndex={0}
+            aria-label={`Now playing ${currentTrack.title}. Tap to open player or drag to dock left or right.`}
+            onPointerDown={handleFloatingPointerDown}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setIsExpanded(true);
+              }
+            }}
+            style={{
+              left: `${floatingPos.x}px`,
+              top: `${floatingPos.y}px`,
+              width: `${FLOATING_PILL_W}px`,
+              height: `${FLOATING_PILL_H}px`,
+              transition: isFloatingDragging
+                ? 'transform 120ms ease'
+                : 'left 280ms cubic-bezier(0.22, 1, 0.36, 1), top 280ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms ease',
+              transform: isFloatingDragging ? 'scale(1.04)' : 'scale(1)',
+            }}
+            className="fixed z-[95] rounded-full bg-[#141414]/95 backdrop-blur-2xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] text-white select-none touch-none cursor-grab active:cursor-grabbing flex items-center gap-2 pl-2 pr-2.5"
           >
-            <div
-              onPointerDown={handleFloatingPointerDown}
-              className="flex items-center justify-between px-3 py-1 bg-white/[0.04] border-b border-white/10 cursor-grab active:cursor-grabbing"
-              title="Drag to move mini-player"
+            {/* Song Timeline Perimeter Progress Border */}
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 w-full h-full overflow-visible"
+              viewBox={`0 0 ${FLOATING_PILL_W} ${FLOATING_PILL_H}`}
             >
-              <span className="text-[9px] font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1">
-                <GripHorizontal size={12} /> Drag Player
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => saveSettings({ miniPlayerMode: 'bar' })}
-                  className="text-[9px] text-gray-400 hover:text-white px-1.5 py-0.5 rounded bg-white/5 cursor-pointer"
-                >
-                  Dock
-                </button>
-                <button
-                  type="button"
-                  onClick={clearQueue}
-                  className="text-gray-400 hover:text-rose-400 p-0.5 cursor-pointer"
-                >
-                  <X size={12} />
-                </button>
-              </div>
+              <rect
+                x="1.5"
+                y="1.5"
+                width={FLOATING_PILL_W - 3}
+                height={FLOATING_PILL_H - 3}
+                rx={(FLOATING_PILL_H - 3) / 2}
+                ry={(FLOATING_PILL_H - 3) / 2}
+                fill="none"
+                stroke="rgba(255,255,255,0.16)"
+                strokeWidth="2.5"
+              />
+              <rect
+                x="1.5"
+                y="1.5"
+                width={FLOATING_PILL_W - 3}
+                height={FLOATING_PILL_H - 3}
+                rx={(FLOATING_PILL_H - 3) / 2}
+                ry={(FLOATING_PILL_H - 3) / 2}
+                fill="none"
+                stroke="#1ed760"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                pathLength="100"
+                strokeDasharray="100"
+                strokeDashoffset={Math.max(0, 100 - Math.min(100, Math.max(0, progressPct)))}
+                style={{ transition: 'stroke-dashoffset 180ms linear' }}
+              />
+            </svg>
+
+            <div className="relative w-9 h-9 rounded-full overflow-hidden shrink-0 bg-black/60 pointer-events-none">
+              <img
+                src={currentTrack.image || '/logo.png'}
+                alt={currentTrack.title}
+                draggable={false}
+                className="w-full h-full object-cover"
+              />
             </div>
 
-            <div className="h-[2px] w-full bg-white/10">
-              <div className="h-full bg-sky-400 transition-all duration-200" style={{ width: `${progressPct}%` }} />
-            </div>
+            <p className="relative min-w-0 flex-1 text-xs font-extrabold tracking-tight text-white truncate pointer-events-none">
+              {currentTrack.title}
+            </p>
 
-            <div className="flex items-center gap-2.5 p-2.5">
-              <button
-                type="button"
-                onClick={() => setIsExpanded(true)}
-                className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0 cursor-pointer bg-black/50"
-              >
-                <img
-                  src={currentTrack.image || '/logo.png'}
-                  alt={currentTrack.title}
-                  className="w-full h-full object-cover"
-                />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsExpanded(true)}
-                className="min-w-0 flex-1 text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-1.5">
-                  <p className="text-xs font-extrabold text-white truncate">{currentTrack.title}</p>
-                  {effectiveSource.isPreview && (
-                    <span className="px-1 py-0.2 rounded bg-amber-400 text-black text-[8px] font-black uppercase shrink-0">
-                      Preview
-                    </span>
-                  )}
-                </div>
-                <p className="text-[10px] text-gray-400 truncate">{currentTrack.primaryArtistsText}</p>
-              </button>
-
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={playPrevious}
-                  className="p-1 rounded-full text-gray-300 hover:text-white cursor-pointer"
-                >
-                  <SkipBack size={14} fill="currentColor" />
-                </button>
-                <button
-                  type="button"
-                  onClick={togglePlayPause}
-                  className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center cursor-pointer"
-                >
-                  {isPlaying ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={playNext}
-                  className="p-1 rounded-full text-gray-300 hover:text-white cursor-pointer"
-                >
-                  <SkipForward size={14} fill="currentColor" />
-                </button>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePlayPause();
+              }}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              className="relative w-7 h-7 rounded-full bg-white hover:bg-neutral-200 text-[#0a0a0a] flex items-center justify-center shrink-0 cursor-pointer transition"
+            >
+              {isPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" className="ml-0.5" />}
+            </button>
           </div>
         ) : (
           <div

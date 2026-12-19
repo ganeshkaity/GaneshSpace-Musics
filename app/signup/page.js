@@ -1200,18 +1200,6 @@ function SignupPageContent() {
       </div>
 
       {/* Bottom Legal Footnote (Matches Image 4) */}
-      {installReady && !isInstalled && (
-        <div className="mt-6">
-          <Link
-            href="/install-app"
-            className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold inline-flex items-center gap-2 transition"
-          >
-            <Download size={14} />
-            <span>Install App</span>
-          </Link>
-        </div>
-      )}
-
       <footer className="mt-6 text-center text-[11px] text-neutral-400 max-w-xs mx-auto leading-relaxed">
         By continuing, GaneshSpace Music&apos;s{' '}
         <Link href="/privacy-policy" className="underline hover:text-white">
@@ -1227,6 +1215,18 @@ function SignupPageContent() {
         </Link>{' '}
         apply.
       </footer>
+
+      {installReady && !isInstalled && (
+        <div className="mt-6 flex justify-center w-full">
+          <Link
+            href="/install-app"
+            className="px-4 py-2 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold inline-flex items-center gap-2 transition"
+          >
+            <Download size={14} />
+            <span>Install App</span>
+          </Link>
+        </div>
+      )}
     </div>
   );
 }
