@@ -9,6 +9,7 @@ import {
   Link2,
   Loader2,
   MoreHorizontal,
+  Share2,
   X,
 } from 'lucide-react';
 import { resolveCoverColor } from '../../hooks/music/useDominantColor';
@@ -358,6 +359,7 @@ export default function ShareModal({ item, onClose }) {
   const [previewUrl, setPreviewUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [pendingTarget, setPendingTarget] = useState(null); // { id, label } | null
 
   const colorInputRef = useRef(null);
   const bgFileInputRef = useRef(null);
@@ -380,11 +382,17 @@ export default function ShareModal({ item, onClose }) {
   useEffect(() => {
     if (!item) return undefined;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose?.();
+      if (e.key === 'Escape') {
+        if (pendingTarget) {
+          setPendingTarget(null);
+        } else {
+          onClose?.();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [item, onClose]);
+  }, [item, onClose, pendingTarget]);
 
   const shareUrl = useMemo(() => {
     if (!item) return '';
@@ -575,13 +583,10 @@ export default function ShareModal({ item, onClose }) {
         const cx = (W - cardW) / 2;
         const cy = (H - cardH) / 2;
 
+        const outerRgb = parseRgbString(activeOuterBg);
         const cardBg = customBgImg
           ? 'rgba(20, 24, 28, 0.88)'
-          : outerIsLight
-            ? '#242b33'
-            : bgPresetId === 'black'
-              ? '#1e2226'
-              : 'rgba(18, 22, 26, 0.76)';
+          : darkenRgb(outerRgb, 0.52);
         const cardIsLight = isLightColor(cardBg);
 
         ctx.save();
@@ -776,6 +781,24 @@ export default function ShareModal({ item, onClose }) {
     }
   }, [shareMessage]);
 
+  const handleShareLinkOnly = useCallback(async () => {
+    if (!shareUrl) return;
+    try {
+      if (navigator.share) {
+        await navigator.share({ url: shareUrl });
+        return;
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setStatusMsg('Link copied to clipboard.');
+    } catch {
+      setStatusMsg('Unable to share link.');
+    }
+  }, [shareUrl]);
+
   const handleDownloadImage = useCallback(() => {
     const blob = lastBlobRef.current;
     if (!blob) return;
@@ -856,6 +879,88 @@ export default function ShareModal({ item, onClose }) {
   const handleSms = useCallback(() => {
     window.location.href = `sms:?&body=${encodeURIComponent(shareMessage)}`;
   }, [shareMessage]);
+
+  const shareOnlyImage = useCallback(
+    async (targetHint = '') => {
+      const blob = lastBlobRef.current;
+      if (!blob) return;
+      const file = new File([blob], `gs-music-${slugify(item?.title)}.png`, {
+        type: 'image/png',
+      });
+      try {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file] });
+          return;
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+      handleDownloadImage();
+      setStatusMsg(
+        targetHint
+          ? `Image saved — open ${targetHint} and post it.`
+          : 'Image saved.'
+      );
+    },
+    [item?.title, handleDownloadImage]
+  );
+
+  const handleTargetChoice = useCallback(
+    async (choice) => {
+      const target = pendingTarget;
+      setPendingTarget(null);
+      if (!target) return;
+
+      if (choice === 'image') {
+        await shareOnlyImage(target.label);
+        return;
+      }
+
+      if (choice === 'link') {
+        if (target.id === 'whatsapp') {
+          handleWhatsAppChat();
+          return;
+        }
+        if (target.id === 'fb-post') {
+          handleFacebookPost();
+          return;
+        }
+        if (target.id === 'messages') {
+          handleSms();
+          return;
+        }
+        try {
+          if (navigator.share) {
+            await navigator.share({
+              title: item?.title || 'GaneshSpace Music',
+              text: shareMessage,
+              url: shareUrl,
+            });
+            return;
+          }
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+        }
+        await handleCopyLink();
+        return;
+      }
+
+      // choice === 'both': image + text + link
+      await shareImageWithSystem(target.label);
+    },
+    [
+      pendingTarget,
+      shareOnlyImage,
+      shareImageWithSystem,
+      handleWhatsAppChat,
+      handleFacebookPost,
+      handleSms,
+      handleCopyLink,
+      item?.title,
+      shareMessage,
+      shareUrl,
+    ]
+  );
 
   const handleCustomBgUpload = (e) => {
     const file = e.target.files?.[0];
@@ -1071,7 +1176,18 @@ export default function ShareModal({ item, onClose }) {
 
             <button
               type="button"
-              onClick={handleWhatsAppChat}
+              onClick={handleShareLinkOnly}
+              className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer"
+            >
+              <span className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center transition">
+                <Share2 size={18} />
+              </span>
+              <span className="whitespace-nowrap">Share link</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPendingTarget({ id: 'whatsapp', label: 'WhatsApp' })}
               className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer"
             >
               <span className="w-11 h-11 rounded-full bg-[#25D366] text-white flex items-center justify-center transition hover:opacity-90">
@@ -1082,9 +1198,8 @@ export default function ShareModal({ item, onClose }) {
 
             <button
               type="button"
-              onClick={() => shareImageWithSystem('WhatsApp Status')}
-              disabled={!previewUrl}
-              className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer disabled:opacity-50"
+              onClick={() => setPendingTarget({ id: 'whatsapp-status', label: 'WhatsApp Status' })}
+              className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer"
             >
               <span className="w-11 h-11 rounded-full bg-[#128C7E] text-white flex items-center justify-center transition hover:opacity-90">
                 <WhatsAppIcon size={22} />
@@ -1094,9 +1209,8 @@ export default function ShareModal({ item, onClose }) {
 
             <button
               type="button"
-              onClick={() => shareImageWithSystem('Instagram Stories')}
-              disabled={!previewUrl}
-              className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer disabled:opacity-50"
+              onClick={() => setPendingTarget({ id: 'ig-story', label: 'Instagram Stories' })}
+              className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer"
             >
               <span
                 className="w-11 h-11 rounded-full text-white flex items-center justify-center transition hover:opacity-90"
@@ -1112,9 +1226,8 @@ export default function ShareModal({ item, onClose }) {
 
             <button
               type="button"
-              onClick={() => shareImageWithSystem('Instagram Post')}
-              disabled={!previewUrl}
-              className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer disabled:opacity-50"
+              onClick={() => setPendingTarget({ id: 'ig-post', label: 'Instagram Post' })}
+              className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer"
             >
               <span
                 className="w-11 h-11 rounded-full text-white flex items-center justify-center transition hover:opacity-90"
@@ -1130,9 +1243,8 @@ export default function ShareModal({ item, onClose }) {
 
             <button
               type="button"
-              onClick={() => shareImageWithSystem('Facebook Story')}
-              disabled={!previewUrl}
-              className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer disabled:opacity-50"
+              onClick={() => setPendingTarget({ id: 'fb-story', label: 'Facebook Story' })}
+              className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer"
             >
               <span className="w-11 h-11 rounded-full bg-[#1877F2] text-white flex items-center justify-center transition hover:opacity-90">
                 <FacebookIcon size={21} />
@@ -1142,7 +1254,7 @@ export default function ShareModal({ item, onClose }) {
 
             <button
               type="button"
-              onClick={handleFacebookPost}
+              onClick={() => setPendingTarget({ id: 'fb-post', label: 'Facebook Post' })}
               className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer"
             >
               <span className="w-11 h-11 rounded-full bg-[#1558b0] text-white flex items-center justify-center transition hover:opacity-90">
@@ -1153,7 +1265,7 @@ export default function ShareModal({ item, onClose }) {
 
             <button
               type="button"
-              onClick={handleSms}
+              onClick={() => setPendingTarget({ id: 'messages', label: 'Messages' })}
               className="flex flex-col items-center gap-1.5 min-w-[62px] shrink-0 text-[11px] font-medium text-neutral-300 hover:text-white cursor-pointer"
             >
               <span className="w-11 h-11 rounded-full bg-[#34C759] text-white flex items-center justify-center transition hover:opacity-90">
@@ -1187,6 +1299,64 @@ export default function ShareModal({ item, onClose }) {
           </div>
         </div>
       </div>
+
+      {/* Choice Modal for App Share Targets: Only Image / Only Link / Both */}
+      {pendingTarget && (
+        <div
+          className="fixed inset-0 z-[270] bg-black/70 flex items-center justify-center p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setPendingTarget(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-label={`Choose how to share to ${pendingTarget.label}`}
+            className="w-full max-w-xs bg-[#181818] border border-white/15 rounded-xl p-5 text-white space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-white truncate">
+                Share to {pendingTarget.label}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPendingTarget(null)}
+                className="p-1 rounded text-neutral-400 hover:text-white cursor-pointer"
+                aria-label="Cancel share choice"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => handleTargetChoice('image')}
+                disabled={!previewUrl}
+                className="w-full py-2.5 px-4 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-sm font-semibold text-white text-left transition cursor-pointer disabled:opacity-50"
+              >
+                Only Image
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTargetChoice('link')}
+                className="w-full py-2.5 px-4 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-sm font-semibold text-white text-left transition cursor-pointer"
+              >
+                Only Link
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTargetChoice('both')}
+                disabled={!previewUrl}
+                className="w-full py-2.5 px-4 rounded-lg bg-[#1ed760] hover:bg-[#1fdf64] text-sm font-bold text-[#0a0a0a] text-left transition cursor-pointer disabled:opacity-50"
+              >
+                Both
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>,
     document.body
   );
