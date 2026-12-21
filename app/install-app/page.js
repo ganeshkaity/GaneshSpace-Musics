@@ -231,7 +231,7 @@ export default function InstallAppPage() {
             </div>
 
             <div className="px-5 sm:px-7 border-r border-white/15 shrink-0">
-              <p className="font-bold text-white">3.1 MB</p>
+              <p className="font-bold text-white">30 MB</p>
               <p className="text-[11px] text-neutral-400 mt-0.5">Direct APK</p>
             </div>
 
@@ -241,8 +241,8 @@ export default function InstallAppPage() {
             </div>
 
             <div className="pl-5 sm:pl-7 shrink-0">
-              <p className="font-bold text-[#1ed760]">TWA App</p>
-              <p className="text-[11px] text-neutral-400 mt-0.5">Lock-screen audio</p>
+              <p className="font-bold text-[#1ed760]">Capacitor App</p>
+              <p className="text-[11px] text-neutral-400 mt-0.5">Offline Support</p>
             </div>
           </div>
 
