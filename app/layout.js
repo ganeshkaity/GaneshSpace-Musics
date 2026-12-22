@@ -9,6 +9,7 @@ import OfflineRuntime from './components/common/OfflineRuntime';
 import TwaUpdateGate from './components/common/TwaUpdateGate';
 import BackgroundActivityModal from './components/common/BackgroundActivityModal';
 import MobileInstallPrompt from './components/common/MobileInstallPrompt';
+import OpenInAppPrompt from './components/common/OpenInAppPrompt';
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -67,6 +68,7 @@ export default function RootLayout({ children }) {
               <TwaUpdateGate />
               <BackgroundActivityModal />
               <MobileInstallPrompt />
+              <OpenInAppPrompt />
             </MusicPlayerProvider>
           </AuthProvider>
         </PwaInstallProvider>
